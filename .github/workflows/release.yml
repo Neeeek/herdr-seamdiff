@@ -2,9 +2,15 @@
 # installing the plugin needs no Rust toolchain.
 #
 # Push a tag vX.Y.Z matching the version in Cargo.toml: this builds every
-# target, attests where each archive came from, and attaches the archives and
-# SHA256SUMS to the GitHub release (created from CHANGELOG.md if missing).
-# Run it by hand to (re)build the binaries of an existing tag.
+# target, attests where each archive came from, attaches the archives and
+# SHA256SUMS to the GitHub release (created from CHANGELOG.md if missing),
+# and publishes the crate to crates.io.
+# Run it by hand to (re)build the binaries of an existing tag; a version
+# already on crates.io is left as it is.
+#
+# crates.io trusts this workflow (Trusted Publishing: the crate's settings
+# name Neeeek/herdr-seamdiff and release.yml), so no token is stored here:
+# the job proves where it runs and gets a short-lived token to publish with.
 name: Release
 
 on:
@@ -130,3 +136,39 @@ jobs:
               --title "SeamDiff $version" --notes-file notes.md
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+
+  crate:
+    name: Publish to crates.io
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Check whether this version is out already
+        id: check
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -A "herdr-seamdiff release workflow (github.com/Neeeek/herdr-seamdiff)" \
+            "https://crates.io/api/v1/crates/seamdiff/$version")
+          if [ "$code" = 200 ]; then
+            echo "seamdiff $version is on crates.io already"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.check.outputs.skip != 'true'
+        with:
+          toolchain: stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.check.outputs.skip != 'true'
+        id: auth
+      - name: Publish
+        if: steps.check.outputs.skip != 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

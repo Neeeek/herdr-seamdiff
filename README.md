@@ -192,7 +192,8 @@ To release: set the new version in `Cargo.toml` and `herdr-plugin.toml`, add
 its section to `CHANGELOG.md`, and push a tag `vX.Y.Z`. The release workflow
 builds static Linux binaries (musl) and macOS binaries for x86_64 and arm64,
 attests their provenance, and attaches them with `SHA256SUMS` to the GitHub
-release, which `scripts/install.sh` downloads from.
+release, which `scripts/install.sh` downloads from; then it publishes the
+crate to crates.io through Trusted Publishing, with no stored token.
 
 ## License
 

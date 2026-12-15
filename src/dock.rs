@@ -179,6 +179,17 @@ fn beside(tab: &str, target: &str, down: bool, ratio: f64) -> Value {
     })
 }
 
+/// herdr leaves the terminals of moved panes (and of the panes that grow
+/// into their room) at their old size until something else changes the
+/// layout; resizing a pane by nothing makes it bring every terminal to its
+/// pane's size, so that what runs in them redraws to fit.
+fn resync(pane: &str) {
+    let _ = api(
+        "pane.resize",
+        json!({ "pane_id": pane, "direction": "right", "amount": 0 }),
+    );
+}
+
 /// Moves the panes of `node` into `tab` in its arrangement, given that its
 /// first pane already stands where the whole node goes.
 fn unfold(node: &Node, tab: &str) -> Result<()> {
@@ -334,6 +345,7 @@ pub fn cover(
             "layout.set_split_ratio",
             json!({ "tab_id": record.origin_tab, "path": [], "ratio": record.ratio }),
         );
+        resync(review);
         let _ = api("pane.focus", json!({ "pane_id": review }));
         Ok(())
     })();
@@ -378,6 +390,7 @@ fn put_back(dir: &Path, r: Record, quitting: bool) {
             });
         if let Some(tab) = placed {
             let _ = unfold(&side, &tab);
+            resync(side.first_pane());
         }
     }
     if quitting && let Some(origin) = &r.origin_pane {

@@ -44,9 +44,13 @@ Usage:
 
 Without -C or --agent: from a plugin action, the focused pane's repository;
 run in a herdr pane (a terminal, a script), the current directory's;
-elsewhere (a key binding), the focused pane's. The review opens in the
-workspace it was called from; calling it again for the same repository and
-arguments switches to it and reloads it.
+elsewhere (a key binding), the focused pane's. In a folder outside any
+repository, the pane opens on a list of the repositories around it to choose
+from: those of the workspace's panes, and those listed in config.env
+(repos=) or else found up to scan_depth folders below (2 by default).
+
+The review opens in the workspace it was called from; calling it again for
+the same repository and arguments switches to it and reloads it.
 ";
 
 fn plugin_id() -> String {
@@ -354,16 +358,27 @@ fn project_name(root: &Path, workspace_label: Option<&str>, workspace_cwd: Optio
     )
 }
 
-fn tab_label(project: &str, args: &[String]) -> String {
-    let what = args
-        .iter()
+/// The viewer's arguments in a few words: `branch`, `staged -w`.
+pub(crate) fn describe(args: &[String]) -> String {
+    args.iter()
+        .filter(|a| *a != "--fetch")
         .map(|a| match a.as_str() {
             "--staged" | "--cached" => "staged",
             "--branch" => "branch",
             other => other,
         })
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+/// What tells two reviews apart: the repository, the arguments (but for
+/// --fetch, which is how one is loaded) and where it opened.
+fn review_key(root: &str, what: &[String], placement: &str) -> String {
+    format!("{root}\n{}\n{placement}", what.join(" "))
+}
+
+fn tab_label(project: &str, args: &[String]) -> String {
+    let what = describe(args);
     // The name comes from a folder or a workspace: nothing but plain text
     // goes into herdr's tab bar.
     let label = if what.is_empty() {
@@ -568,7 +583,7 @@ fn expand_tilde(p: &str) -> PathBuf {
 }
 
 /// `p` with the home folder written as `~`, for messages.
-fn tilde(p: &Path) -> String {
+pub(crate) fn tilde(p: &Path) -> String {
     match home().and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -613,11 +628,25 @@ fn self_command() -> String {
         .unwrap_or_else(|| "seamdiff".into())
 }
 
-/// A repository some pane of the workspace works in, and who works there.
-struct Found {
-    root: PathBuf,
-    who: Vec<String>,
-    agent: Option<String>,
+/// A repository to offer: where it is, who works there (agents, panes) and
+/// its branch.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+    pub root: PathBuf,
+    pub who: Vec<String>,
+    pub agent: Option<String>,
+    pub branch: Option<String>,
+}
+
+impl Found {
+    fn at(root: PathBuf) -> Found {
+        Found {
+            root,
+            who: Vec::new(),
+            agent: None,
+            branch: None,
+        }
+    }
 }
 
 fn repos_in(workspace: Option<&str>) -> Vec<Found> {
@@ -672,9 +701,9 @@ fn repos_in(workspace: Option<&str>) -> Vec<Found> {
                 }
             }
             None => found.push(Found {
-                root: repo.root,
                 who: vec![who],
                 agent,
+                ..Found::at(repo.root)
             }),
         }
     }
@@ -682,28 +711,368 @@ fn repos_in(workspace: Option<&str>) -> Vec<Found> {
 }
 
 /// The error for a call that names no repository from a directory outside
-/// of one: the repositories of the workspace, and how to open each.
-fn no_repository(dir: &Path, found: &[Found], args: &[String]) -> String {
-    let mut msg = format!("{} is not in a git repository.", tilde(dir));
-    if found.is_empty() {
-        msg.push_str(" Name one with -C <dir> or --agent <name>.");
-        return msg;
-    }
-    msg.push_str(" Repositories in this workspace:");
-    let cmd = self_command();
+/// of one, with none around to choose from either.
+fn no_repository(dir: &Path) -> String {
+    format!(
+        "{} is not in a git repository, and none was found in the panes of \
+         this workspace or below it. Name one with -C <dir> or --agent <name>, \
+         or list yours in config.env (repos=).",
+        tilde(dir)
+    )
+}
+
+/// The command that opens the review of `f` from a script.
+pub(crate) fn open_command(f: &Found, args: &[String]) -> String {
     let args: String = args.iter().map(|a| format!(" {}", shell_word(a))).collect();
-    for f in found {
-        let target = match &f.agent {
-            Some(name) => format!("--agent {name}"),
-            None => format!("-C {}", shell_word(&tilde(&f.root))),
-        };
-        msg.push_str(&format!(
-            "\n  {} → {}:  {cmd} open-pane{args} {target}",
-            f.who.join(", "),
-            tilde(&f.root)
-        ));
+    let target = match &f.agent {
+        Some(name) => format!("--agent {name}"),
+        None => format!("-C {}", shell_word(&tilde(&f.root))),
+    };
+    format!("{} open-pane{args} {target}", self_command())
+}
+
+// ---------------------------------------------------------------------------
+// Choosing a repository
+// ---------------------------------------------------------------------------
+
+/// How deep below a folder the picker looks for repositories, unless
+/// config.env says (`scan_depth`).
+const SCAN_DEPTH: usize = 2;
+/// The most folders the picker looks into.
+const SCAN_LIMIT: usize = 5000;
+/// Folders not worth a look: dependencies and build output.
+const SKIP_DIRS: &[&str] = &["node_modules", "target", "vendor", "dist", "build"];
+
+/// Repositories at most `depth` folders below `dir`, without looking inside
+/// them or into hidden folders, and without following links.
+fn repos_below(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut level = vec![dir.to_path_buf()];
+    let mut seen = 0;
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for d in &level {
+            let Ok(entries) = fs::read_dir(d) else {
+                continue;
+            };
+            let mut subs: Vec<PathBuf> = entries
+                .filter_map(|e| {
+                    let e = e.ok()?;
+                    let name = e.file_name();
+                    let name = name.to_str()?;
+                    if name.starts_with('.') || SKIP_DIRS.contains(&name) {
+                        return None;
+                    }
+                    e.file_type().ok()?.is_dir().then(|| e.path())
+                })
+                .collect();
+            subs.sort();
+            for sub in subs {
+                seen += 1;
+                if seen > SCAN_LIMIT {
+                    found.sort();
+                    return found;
+                }
+                if sub.join(".git").exists() {
+                    found.push(sub);
+                } else {
+                    next.push(sub);
+                }
+            }
+        }
+        level = next;
     }
-    msg
+    found.sort();
+    found
+}
+
+/// The branch checked out in the repository at `root` (a short commit id
+/// when detached), read from its HEAD without running git.
+fn head_branch(root: &Path) -> Option<String> {
+    let dot_git = root.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        // A worktree or a submodule: `.git` is a file naming the real one.
+        let link = fs::read_to_string(&dot_git).ok()?;
+        root.join(link.trim().strip_prefix("gitdir:")?.trim())
+    };
+    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    Some(match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_string(),
+        None => head.chars().take(7).collect(),
+    })
+}
+
+/// The paths of `repos=` in config.env below `dir`: separated by `:` as in
+/// PATH, `~` for the home folder, relative ones taken from `dir`. Paths
+/// elsewhere belong to other projects and are left out.
+fn listed_repos(value: &str, dir: &Path) -> Vec<PathBuf> {
+    // Below `dir` as written, or once links are resolved on both sides
+    // (on macOS /var is a link to /private/var).
+    let base = dir.canonicalize().ok();
+    let inside = |p: &Path| {
+        p.starts_with(dir)
+            || base
+                .as_ref()
+                .is_some_and(|b| p.canonicalize().is_ok_and(|c| c.starts_with(b)))
+    };
+    value
+        .split(':')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| dir.join(expand_tilde(p)))
+        .filter(|p| inside(p))
+        .collect()
+}
+
+/// Where the repositories of a picker, besides those of the panes, came from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Around {
+    /// `repos=` in config.env.
+    Listed,
+    /// A search of the folders below, just now, so many deep.
+    Found(usize),
+    /// The last search of the folders below, remembered: so many seconds old.
+    Remembered(u64),
+}
+
+impl Around {
+    /// For the picker's toolbar.
+    pub fn describe(self) -> String {
+        match self {
+            Around::Listed => "listed in config.env".into(),
+            Around::Found(depth) => format!("found {depth} folders deep"),
+            Around::Remembered(age) => {
+                let when = match age {
+                    0..60 => "just now".to_string(),
+                    60..3600 => format!("{} min ago", age / 60),
+                    3600..86400 => format!("{} h ago", age / 3600),
+                    _ => format!("{} days ago", age / 86400),
+                };
+                format!("found {when}, r looks again")
+            }
+        }
+    }
+}
+
+fn scans_file(dir: &Path) -> PathBuf {
+    dir.join("scans.json")
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The repositories up to `depth` folders below `dir`: remembered from the
+/// last search of `dir` unless `again`, and remembered for the next.
+fn scan(dir: &Path, depth: usize, again: bool) -> (Vec<PathBuf>, Around) {
+    let state = state_dir();
+    let key = dir
+        .canonicalize()
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .display()
+        .to_string();
+    let mut scans: Map<String, Value> = state
+        .as_deref()
+        .and_then(|d| fs::read_to_string(scans_file(d)).ok())
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    if !again
+        && let Some(entry) = scans.get(&key)
+        && entry.get("depth").and_then(Value::as_u64) == Some(depth as u64)
+        && let Some(list) = entry.get("repos").and_then(Value::as_array)
+    {
+        // A repository removed since is left out.
+        let repos = list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .filter(|r| r.join(".git").exists())
+            .collect();
+        let at = entry.get("at").and_then(Value::as_u64).unwrap_or(0);
+        return (repos, Around::Remembered(unix_now().saturating_sub(at)));
+    }
+    let repos = repos_below(dir, depth);
+    if let Some(d) = &state {
+        scans.insert(
+            key,
+            json!({ "depth": depth, "repos": repos, "at": unix_now() }),
+        );
+        let _ = fs::write(scans_file(d), Value::Object(scans).to_string());
+    }
+    (repos, Around::Found(depth))
+}
+
+/// The repositories a picker on `dir` offers: those the workspace's panes
+/// and agents work in, then those listed in config.env (`repos`) below
+/// `dir`, or where none are, those up to `scan_depth` folders below it.
+/// `again` searches the folders again instead of taking the last search.
+pub(crate) fn find_repos(dir: &Path, workspace: Option<&str>, again: bool) -> (Vec<Found>, Around) {
+    let mut all: Vec<Found> = Vec::new();
+    let mut keys: Vec<PathBuf> = Vec::new();
+    let mut add = |f: Found| {
+        let key = f.root.canonicalize().unwrap_or_else(|_| f.root.clone());
+        match keys.iter().position(|k| *k == key) {
+            Some(i) => {
+                let g = &mut all[i];
+                for w in f.who {
+                    if !g.who.contains(&w) {
+                        g.who.push(w);
+                    }
+                }
+                if g.agent.is_none() {
+                    g.agent = f.agent;
+                }
+            }
+            None => {
+                keys.push(key);
+                all.push(f);
+            }
+        }
+    };
+    for f in repos_in(workspace) {
+        add(f);
+    }
+    let listed = config("repos").map_or_else(Vec::new, |v| listed_repos(&v, dir));
+    let around = if listed.is_empty() {
+        let depth = config("scan_depth")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(SCAN_DEPTH);
+        let (roots, around) = scan(dir, depth, again);
+        for root in roots {
+            add(Found::at(root));
+        }
+        around
+    } else {
+        for path in listed {
+            if path.is_dir()
+                && let Ok(repo) = Repo::discover(&path)
+            {
+                add(Found::at(repo.root));
+            }
+        }
+        Around::Listed
+    };
+    for f in &mut all {
+        f.branch = head_branch(&f.root);
+    }
+    (all, around)
+}
+
+/// A picker pane: what `open-pane` passed it, so that the review chosen in
+/// it is the one `open-pane` would have opened.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Pick {
+    pub dir: PathBuf,
+    pub workspace: Option<String>,
+    workspace_label: Option<String>,
+    workspace_cwd: Option<String>,
+    placement: String,
+    pub what: Vec<String>,
+    pub fetch: bool,
+}
+
+impl Pick {
+    pub fn from_env() -> Option<Pick> {
+        let dir = env::var_os("SEAMDIFF_CWD")
+            .map(PathBuf::from)
+            .or_else(|| env::current_dir().ok())?;
+        Pick::parse(&env::var("SEAMDIFF_PICK").ok()?, dir)
+    }
+
+    fn parse(json: &str, dir: PathBuf) -> Option<Pick> {
+        let v: Value = serde_json::from_str(json).ok()?;
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(Pick {
+            dir,
+            workspace: s("workspace"),
+            workspace_label: s("workspace_label"),
+            workspace_cwd: s("workspace_cwd"),
+            placement: s("placement").unwrap_or_else(|| DEFAULT_PLACEMENT.into()),
+            what: v
+                .get("what")
+                .and_then(|w| serde_json::from_value(w.clone()).ok())
+                .unwrap_or_default(),
+            fetch: v.get("fetch").and_then(Value::as_bool).unwrap_or(false),
+        })
+    }
+
+    /// The arguments of the review, as given to `open-pane`.
+    pub fn args(&self) -> Vec<String> {
+        let mut args = self.what.clone();
+        if self.fetch {
+            args.push("--fetch".into());
+        }
+        args
+    }
+
+    /// When the review of `root` is open already: goes there (reloading it)
+    /// and forgets this picker, which is then to close.
+    pub fn go_to_open_review(&self, root: &Path) -> bool {
+        let (Some(dir), Ok(pane)) = (state_dir(), env::var("HERDR_PANE_ID")) else {
+            return false;
+        };
+        let key = review_key(&root.display().to_string(), &self.what, &self.placement);
+        let mut reviews = load_reviews(&dir);
+        let Some((other, tab)) = live_review(&reviews, &key) else {
+            return false;
+        };
+        if other == pane || call(&["plugin", "pane", "focus", &other]).is_err() {
+            return false;
+        }
+        if let Some(t) = &tab {
+            let _ = call(&["tab", "focus", t]);
+        }
+        let _ = call(&[
+            "pane",
+            "send-keys",
+            &other,
+            if self.fetch { "F" } else { "r" },
+        ]);
+        reviews.retain(|_, v| v.get("pane").and_then(Value::as_str) != Some(pane.as_str()));
+        save_reviews(&dir, &reviews);
+        let _ = fs::remove_file(return_file(&dir, &pane));
+        true
+    }
+
+    /// This pane is now the review of `root`: `open-pane` finds it there,
+    /// and its tab says so.
+    pub fn become_review(&self, root: &Path) {
+        let Ok(pane) = env::var("HERDR_PANE_ID") else {
+            return;
+        };
+        let me = call(&["pane", "get", &pane]).ok();
+        let get = |k: &str| {
+            me.as_ref()?
+                .pointer(&format!("/result/pane/{k}"))?
+                .as_str()
+                .map(str::to_string)
+        };
+        if let Some(dir) = state_dir() {
+            let mut reviews = load_reviews(&dir);
+            reviews.retain(|_, v| v.get("pane").and_then(Value::as_str) != Some(pane.as_str()));
+            if let Some(terminal) = get("terminal_id") {
+                let key = review_key(&root.display().to_string(), &self.what, &self.placement);
+                reviews.insert(key, json!({ "pane": pane, "terminal": terminal }));
+            }
+            save_reviews(&dir, &reviews);
+        }
+        if self.placement == "tab"
+            && let Some(tab) = get("tab_id")
+        {
+            let project = project_name(
+                root,
+                self.workspace_label.as_deref(),
+                self.workspace_cwd.as_deref(),
+            );
+            let _ = call(&["tab", "rename", &tab, &tab_label(&project, &self.what)]);
+        }
+    }
 }
 
 fn truthy(v: &str) -> bool {
@@ -771,16 +1140,25 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     if !dir.is_dir() {
         bail!("not a directory: {}", tilde(&dir));
     }
+    let mut picking = false;
     let root_dir = match Repo::discover(&dir) {
         Ok(r) => r.root,
         // Two files need no repository.
         Err(_) if has(&viewer, "--files") => dir.clone(),
         Err(_) => match &named {
             Some(how) => bail!("{how}: {} is not in a git repository", tilde(&dir)),
-            None => bail!(
-                "{}",
-                no_repository(&dir, &repos_in(origin.workspace.as_deref()), args)
-            ),
+            // Nothing to review here: the pane lets you choose one of the
+            // repositories around, if there are any.
+            None if find_repos(&dir, origin.workspace.as_deref(), false)
+                .0
+                .is_empty() =>
+            {
+                bail!("{}", no_repository(&dir))
+            }
+            None => {
+                picking = true;
+                dir.clone()
+            }
         },
     };
     let root = root_dir.display().to_string();
@@ -806,7 +1184,10 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     }
 
     let state = state_dir();
-    let key = format!("{root}\n{}\n{placement}", what.join(" "));
+    let key = match picking {
+        true => format!("pick\n{}", review_key(&root, &what, &placement)),
+        false => review_key(&root, &what, &placement),
+    };
 
     // Already reviewing this repository: go there and reload (fetching
     // first when asked to).
@@ -823,7 +1204,8 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             if let Some(t) = &review_tab {
                 let _ = call(&["tab", "focus", t]);
             }
-            let _ = call(&["pane", "send-keys", &pane, if fetch { "F" } else { "r" }]);
+            let key = if fetch && !picking { "F" } else { "r" };
+            let _ = call(&["pane", "send-keys", &pane, key]);
             return Ok(());
         }
         // Gone or not ours any more: forget it and open a new one.
@@ -855,6 +1237,17 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         // line it splits at blanks.
         push("--env", &format!("SEAMDIFF_ARGV={}", json!(viewer)));
         push("--env", &format!("SEAMDIFF_ARGS={}", viewer.join(" ")));
+    }
+    if picking {
+        let pick = json!({
+            "workspace": origin.workspace,
+            "workspace_label": origin.workspace_label,
+            "workspace_cwd": origin.workspace_cwd,
+            "placement": placement,
+            "what": what,
+            "fetch": fetch,
+        });
+        push("--env", &format!("SEAMDIFF_PICK={pick}"));
     }
     // Each placement takes its own kind of target: overlay and popup always
     // cover the active pane and refuse targets, a tab may name its workspace,
@@ -921,6 +1314,11 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             origin.workspace_label.as_deref(),
             origin.workspace_cwd.as_deref(),
         );
+        let project = if picking {
+            "choose a repository".to_string()
+        } else {
+            project
+        };
         let _ = call(&["tab", "rename", tab, &tab_label(&project, &what)]);
         let _ = place_tab(tab, origin.workspace.as_deref(), origin.tab.as_deref());
         // `--focus` focuses the pane but leaves another tab on screen.
@@ -1011,31 +1409,132 @@ mod tests {
     }
 
     #[test]
-    fn no_repository_lists_the_workspace() {
-        let found = [
-            Found {
-                root: PathBuf::from("/nonexistent/OrgMapsv2"),
-                who: vec!["back".into()],
-                agent: Some("back".into()),
-            },
-            Found {
-                root: PathBuf::from("/nonexistent/my tools"),
-                who: vec!["Subagents".into()],
-                agent: None,
-            },
-        ];
-        let msg = no_repository(Path::new("/nonexistent"), &found, &["--branch".into()]);
-        let lines: Vec<&str> = msg.lines().collect();
-        assert_eq!(
-            lines[0],
-            "/nonexistent is not in a git repository. Repositories in this workspace:"
+    fn open_commands() {
+        let back = Found {
+            who: vec!["back".into()],
+            agent: Some("back".into()),
+            ..Found::at(PathBuf::from("/nonexistent/OrgMapsv2"))
+        };
+        let tools = Found::at(PathBuf::from("/nonexistent/my tools"));
+        let args = ["--branch".to_string()];
+        assert!(open_command(&back, &args).ends_with(" open-pane --branch --agent back"));
+        assert!(
+            open_command(&tools, &args).ends_with(" open-pane --branch -C '/nonexistent/my tools'")
         );
-        assert!(lines[1].starts_with("  back → /nonexistent/OrgMapsv2:  "));
-        assert!(lines[1].ends_with(" open-pane --branch --agent back"));
-        assert!(lines[2].ends_with(" open-pane --branch -C '/nonexistent/my tools'"));
+        assert!(
+            no_repository(Path::new("/nonexistent"))
+                .starts_with("/nonexistent is not in a git repository, and none was found")
+        );
+    }
+
+    /// A folder of its own under the system's temporary folder.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("seamdiff-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn repositories_below() {
+        let dir = scratch("below");
+        for d in [
+            "api/.git",
+            "web/.git",
+            "web/inner/.git",
+            "group/lib/.git",
+            "group/deeper/still/.git",
+            ".hidden/x/.git",
+            "node_modules/pkg/.git",
+            "plain/sub",
+        ] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let names = |depth| -> Vec<String> {
+            repos_below(&dir, depth)
+                .iter()
+                .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
+                .collect()
+        };
+        assert_eq!(names(1), ["api", "web"]);
+        assert_eq!(names(2), ["api", "group/lib", "web"]);
+        assert_eq!(names(3), ["api", "group/deeper/still", "group/lib", "web"]);
+        assert!(names(0).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn branches_from_head() {
+        let dir = scratch("head");
+        fs::create_dir_all(dir.join("repo/.git")).unwrap();
+        fs::write(dir.join("repo/.git/HEAD"), "ref: refs/heads/feat/x\n").unwrap();
+        assert_eq!(head_branch(&dir.join("repo")).as_deref(), Some("feat/x"));
+        // A worktree: .git is a file naming its git folder.
+        fs::create_dir_all(dir.join("gitdirs/wt")).unwrap();
+        fs::write(
+            dir.join("gitdirs/wt/HEAD"),
+            "3f2c1a9d0e5b6c7d8e9f00112233445566778899\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("wt")).unwrap();
+        fs::write(dir.join("wt/.git"), "gitdir: ../gitdirs/wt\n").unwrap();
+        assert_eq!(head_branch(&dir.join("wt")).as_deref(), Some("3f2c1a9"));
+        assert_eq!(head_branch(&dir), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn listed_repos_of_this_folder_only() {
+        let dir = scratch("listed");
+        let other = scratch("listed-other");
+        let listed = listed_repos(
+            &format!(" api : {}/web :{}/x::", dir.display(), other.display()),
+            &dir,
+        );
+        assert_eq!(listed, [dir.join("api"), dir.join("web")]);
+
+        // The folder reached through a link, as /var is on macOS: a path
+        // written through the link counts, and so does one written without
+        // it that exists.
+        fs::create_dir_all(dir.join("web")).unwrap();
+        let alias = other.join("alias");
+        std::os::unix::fs::symlink(&dir, &alias).unwrap();
+        let listed = listed_repos(&format!("{}/web:api", dir.display()), &alias);
+        assert_eq!(listed, [dir.join("web"), alias.join("api")]);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn picks() {
+        let json = r#"{"workspace":"w2","workspace_label":"orgmaps","workspace_cwd":"/w",
+            "placement":"dock","what":["--branch","-w"],"fetch":true}"#;
+        let pick = Pick::parse(json, PathBuf::from("/w")).unwrap();
+        assert_eq!(pick.workspace.as_deref(), Some("w2"));
+        assert_eq!(pick.placement, "dock");
+        assert_eq!(pick.args(), ["--branch", "-w", "--fetch"]);
+        let bare = Pick::parse("{}", PathBuf::from("/w")).unwrap();
+        assert_eq!(bare.placement, DEFAULT_PLACEMENT);
+        assert!(bare.what.is_empty() && !bare.fetch);
+        assert!(Pick::parse("not json", PathBuf::from("/w")).is_none());
+        assert_eq!(describe(&pick.args()), "branch -w");
+    }
+
+    #[test]
+    fn where_the_list_came_from() {
+        assert_eq!(Around::Listed.describe(), "listed in config.env");
+        assert_eq!(Around::Found(2).describe(), "found 2 folders deep");
         assert_eq!(
-            no_repository(Path::new("/nonexistent"), &[], &[]),
-            "/nonexistent is not in a git repository. Name one with -C <dir> or --agent <name>."
+            Around::Remembered(5).describe(),
+            "found just now, r looks again"
+        );
+        assert_eq!(
+            Around::Remembered(600).describe(),
+            "found 10 min ago, r looks again"
+        );
+        assert_eq!(
+            Around::Remembered(3 * 86400).describe(),
+            "found 3 days ago, r looks again"
         );
     }
 

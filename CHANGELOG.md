@@ -6,6 +6,21 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A review called from a folder outside any git repository opens on a list of
+  the repositories around to choose from (herdr opened a level above them,
+  say), instead of failing: those the workspace's panes and agents work in,
+  then those of `repos=` in `config.env` in that folder, or else those found
+  up to `scan_depth` folders below it (2 by default). The search is
+  remembered for each folder; `r` searches again. The pane becomes the review
+  of the repository chosen, or takes you to its review when one is open.
+
+### Changed
+
+- Without a repository to choose from, `open-pane` says how to name one
+  (`-C`, `--agent`, `repos=`) instead of listing commands.
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

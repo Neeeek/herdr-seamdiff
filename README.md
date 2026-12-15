@@ -76,8 +76,9 @@ own, otherwise the repository's folder name (a worktree, another checkout).
 Calling the same action again for the same repository switches to the open
 review and reloads it instead of opening another tab; `q` closes the tab and
 brings you back to where you were. When the focused pane is not in a git
-repository, the action opens nothing and lists, in a notification, the
-repositories the workspace's panes work in, with the command that opens each.
+repository (herdr opened a level above them, say), the pane opens on a list of
+the repositories around to choose from; see
+[below](#choosing-a-repository).
 
 Pane placement and default arguments can be set in `config.env` in the folder
 that `herdr plugin config-dir seamdiff` prints:
@@ -87,7 +88,42 @@ tab_position=next  # where the tab goes: next (default, after the current tab), 
 placement=dock     # tab (default), dock, overlay, zoomed or split
 args=-w            # e.g. always ignore whitespace
 fetch=true         # branch reviews fetch origin's default branch first (below)
+scan_depth=2       # how deep the repository list looks below a folder (0: not at all)
+repos=~/work/orgmaps/back:~/work/orgmaps/front  # or name the repositories yourself
 ```
+
+### Choosing a repository
+
+In a folder outside any git repository, such as a project folder that holds
+several, the review pane opens on a list instead:
+
+```
+ Review which repository? (branch)        ~/work/orgmaps  ·  found just now, r looks again
+     Repository  Branch         Agents, panes
+  1  back        feature/board  back
+  2  front       main           front
+  3  libs/maps   main
+```
+
+`Enter` (or a digit, or a click) opens the review of that repository in the
+same pane, which then behaves as if it had been opened on it: calling the
+action again from there reuses it, and a repository whose review is open
+already takes you to that review instead. `q` closes the list.
+
+The list holds the repositories the workspace's panes and agents work in, and
+then either:
+
+- those of `repos=` in `config.env` that lie in this folder, when there are
+  any: paths separated by `:` as in `PATH`, `~` for the home folder, relative
+  ones taken from the folder. One list can serve every project, since each
+  folder shows only its own;
+- or else those found up to `scan_depth` folders below (2 by default; hidden
+  folders, `node_modules`, `target`, `vendor`, `dist` and `build` are skipped,
+  and repositories are not searched inside). The search is remembered for the
+  folder, so the list opens at once the next time; `r` searches again.
+
+The status bar shows the command that opens the selected repository from a
+script.
 
 ### Branch reviews
 
@@ -125,7 +161,8 @@ seamdiff open-pane -h                      # all of it
 rename <pane> <name>` gives one) and reviews the repository of the directory
 it works in, a subfolder included. Without `-C` or `--agent`, `open-pane`
 reviews the current directory in a herdr pane, and the focused pane's
-directory from a key binding.
+directory from a key binding; outside any repository, it opens the
+[list](#choosing-a-repository).
 
 The plugin folder's `bin/seamdiff` is the command to run. Put it on your
 `PATH` once, for key bindings and scripts, or use `cargo install seamdiff`

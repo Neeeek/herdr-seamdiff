@@ -7,6 +7,7 @@ mod git;
 mod herdr;
 mod highlight;
 mod model;
+mod picker;
 mod render;
 mod snapshot;
 mod theme;
@@ -15,13 +16,14 @@ mod unicode;
 
 use std::env;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use ratatui::DefaultTerminal;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
@@ -32,6 +34,7 @@ use ratatui::layout::Rect;
 
 use crate::app::{App, Msg};
 use crate::git::{ChangedFile, FileStatus, Repo, Source, Spec};
+use crate::picker::{Action, Picker};
 
 const USAGE: &str = "\
 seamdiff: side-by-side diff, the two versions joined by curved bands
@@ -172,7 +175,110 @@ fn run(args: Vec<String>) -> Result<()> {
         (None, Some(c)) => PathBuf::from(c),
         (None, None) => env::current_dir()?,
     };
+    let (tx, rx) = mpsc::channel::<Msg>();
 
+    // Opened on a folder outside any repository: choose one first.
+    if o.files.is_none()
+        && let Some(pick) = herdr::Pick::from_env()
+    {
+        let mut picker = Picker::new(pick);
+        if let Some(path) = &o.snapshot {
+            for k in &o.keys {
+                let ev = key_event(k).with_context(|| format!("unknown key {k}"))?;
+                if !matches!(picker.handle(Event::Key(ev)), Action::None) {
+                    break;
+                }
+            }
+            let mut buf = Buffer::empty(Rect::new(0, 0, o.size.0, o.size.1));
+            picker.draw(&mut buf);
+            return write_snapshot(&buf, path);
+        }
+        let mut terminal = start_terminal()?;
+        spawn_input(tx.clone());
+        return match choose(&mut terminal, &mut picker, &o, &tx, &rx) {
+            Ok(Chosen::Review(app)) => ui(terminal, *app, &rx),
+            Ok(Chosen::Closed) => {
+                stop_terminal();
+                herdr::hand_back_focus();
+                Ok(())
+            }
+            // Gone to the review of that repository, open elsewhere.
+            Ok(Chosen::Elsewhere) => {
+                stop_terminal();
+                Ok(())
+            }
+            Err(e) => {
+                stop_terminal();
+                Err(e)
+            }
+        };
+    }
+
+    let mut app = open(&o, &cwd, &tx)?;
+    if let Some(path) = &o.snapshot {
+        return snapshot(&mut app, &rx, path, o.size, &o.keys);
+    }
+    let terminal = start_terminal()?;
+    spawn_input(tx.clone());
+    ui(terminal, app, &rx)
+}
+
+enum Chosen {
+    Review(Box<App>),
+    Closed,
+    Elsewhere,
+}
+
+/// The picker on screen until a repository is chosen and its review loads.
+fn choose(
+    terminal: &mut DefaultTerminal,
+    picker: &mut Picker,
+    o: &Opts,
+    tx: &Sender<Msg>,
+    rx: &Receiver<Msg>,
+) -> Result<Chosen> {
+    let first_line = |e: anyhow::Error| {
+        format!("{e:#}")
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    };
+    loop {
+        frame(terminal, |buf| picker.draw(buf))?;
+        let Msg::Input(ev) = rx.recv()? else {
+            continue;
+        };
+        let chosen = match picker.handle(ev) {
+            Action::None => continue,
+            Action::Quit => return Ok(Chosen::Closed),
+            Action::Open(dir) => dir,
+        };
+        // The repository's top folder, as open-pane names reviews.
+        let root = match Repo::discover(&chosen) {
+            Ok(r) => r.root,
+            Err(e) => {
+                picker.say(first_line(e));
+                continue;
+            }
+        };
+        if picker.pick.go_to_open_review(&root) {
+            return Ok(Chosen::Elsewhere);
+        }
+        picker.say(format!("Opening {}…", picker.name(picker.selected())));
+        frame(terminal, |buf| picker.draw(buf))?;
+        match open(o, &root, tx) {
+            Ok(app) => {
+                picker.pick.become_review(&root);
+                return Ok(Chosen::Review(Box::new(app)));
+            }
+            Err(e) => picker.say(first_line(e)),
+        }
+    }
+}
+
+/// Loads the review of `cwd` that the options ask for.
+fn open(o: &Opts, cwd: &Path, tx: &Sender<Msg>) -> Result<App> {
     let (repo, spec, files) = if let Some((a, b)) = &o.files {
         let spec = Spec {
             left: Source::File(cwd.join(a)),
@@ -191,13 +297,12 @@ fn run(args: Vec<String>) -> Result<()> {
         };
         (None, spec, vec![file])
     } else {
-        let repo = Repo::discover(&cwd)?;
+        let repo = Repo::discover(cwd)?;
         let spec = repo.spec(&o.revs, o.staged, o.branch)?;
         let files = repo.changes(&spec)?;
         (Some(repo), spec, files)
     };
 
-    let (tx, rx) = mpsc::channel::<Msg>();
     let (jobs_tx, jobs_rx) = mpsc::channel();
     highlight::spawn(jobs_rx, tx.clone(), Msg::Highlight);
     let mut app = App::new(repo, spec, files, o.ignore_ws, jobs_tx, tx.clone());
@@ -205,28 +310,48 @@ fn run(args: Vec<String>) -> Result<()> {
     if o.fetch {
         app.start_fetch();
     }
+    Ok(app)
+}
 
-    if let Some(path) = &o.snapshot {
-        return snapshot(&mut app, &rx, path, o.size, &o.keys);
+fn start_terminal() -> Result<DefaultTerminal> {
+    let terminal = ratatui::try_init().context("cannot start the terminal UI")?;
+    if let Err(e) = execute!(io::stdout(), EnableMouseCapture) {
+        ratatui::restore();
+        return Err(e.into());
     }
+    Ok(terminal)
+}
 
-    let mut terminal = ratatui::try_init().context("cannot start the terminal UI")?;
+fn stop_terminal() {
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+}
+
+/// Terminal events go to the main loop as messages.
+fn spawn_input(tx: Sender<Msg>) {
+    thread::spawn(move || {
+        while let Ok(ev) = event::read() {
+            if tx.send(Msg::Input(ev)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn frame(terminal: &mut DefaultTerminal, draw: impl FnOnce(&mut Buffer)) -> Result<()> {
+    execute!(io::stdout(), BeginSynchronizedUpdate)?;
+    terminal.draw(|f| draw(f.buffer_mut()))?;
+    execute!(io::stdout(), EndSynchronizedUpdate)?;
+    Ok(())
+}
+
+/// The review on screen until it quits.
+fn ui(mut terminal: DefaultTerminal, mut app: App, rx: &Receiver<Msg>) -> Result<()> {
     let result = (|| -> Result<()> {
-        execute!(io::stdout(), EnableMouseCapture)?;
         let size = terminal.size()?;
         app.start(Rect::new(0, 0, size.width, size.height));
-        let input = tx.clone();
-        thread::spawn(move || {
-            while let Ok(ev) = event::read() {
-                if input.send(Msg::Input(ev)).is_err() {
-                    break;
-                }
-            }
-        });
         loop {
-            execute!(io::stdout(), BeginSynchronizedUpdate)?;
-            terminal.draw(|f| render::draw(&mut app, f.buffer_mut()))?;
-            execute!(io::stdout(), EndSynchronizedUpdate)?;
+            frame(&mut terminal, |buf| render::draw(&mut app, buf))?;
             // Wait for input, or for the status message to run out.
             let msg = match app.flash_until {
                 Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
@@ -249,8 +374,7 @@ fn run(args: Vec<String>) -> Result<()> {
             }
         }
     })();
-    let _ = execute!(io::stdout(), DisableMouseCapture);
-    ratatui::restore();
+    stop_terminal();
     if result.is_ok() {
         herdr::hand_back_focus();
     }
@@ -333,7 +457,7 @@ fn wait_highlight(app: &mut App, rx: &Receiver<Msg>) {
 fn snapshot(
     app: &mut App,
     rx: &Receiver<Msg>,
-    path: &PathBuf,
+    path: &Path,
     (w, h): (u16, u16),
     keys: &[String],
 ) -> Result<()> {
@@ -348,11 +472,15 @@ fn snapshot(
     }
     let mut buf = Buffer::empty(area);
     render::draw(app, &mut buf);
+    write_snapshot(&buf, path)
+}
+
+fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("svg");
     match ext {
-        "png" => std::fs::write(path, snapshot::to_png(&buf))?,
-        "txt" => std::fs::write(path, snapshot::to_text(&buf))?,
-        _ => std::fs::write(path, snapshot::to_svg(&buf))?,
+        "png" => std::fs::write(path, snapshot::to_png(buf))?,
+        "txt" => std::fs::write(path, snapshot::to_text(buf))?,
+        _ => std::fs::write(path, snapshot::to_svg(buf))?,
     }
     Ok(())
 }

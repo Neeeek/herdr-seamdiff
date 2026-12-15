@@ -1251,6 +1251,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "imara-diff",
+ "libc",
  "ratatui",
  "serde_json",
  "signal-hook",

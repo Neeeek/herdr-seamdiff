@@ -61,20 +61,23 @@ description = "review changes"
 
 Actions:
 
-| Action                 | Compares                                   |
-| ---------------------- | ------------------------------------------ |
-| `seamdiff.open`        | HEAD ↔ working tree, untracked files too   |
-| `seamdiff.open-staged` | HEAD ↔ index                               |
-| `seamdiff.open-branch` | merge base with main/master ↔ working tree |
+| Action                 | Compares                                       |
+| ---------------------- | ---------------------------------------------- |
+| `seamdiff.open`        | HEAD ↔ working tree, untracked files too       |
+| `seamdiff.open-staged` | HEAD ↔ index                                   |
+| `seamdiff.open-branch` | merge base with origin/main ↔ working tree     |
 
-The viewer reviews the repository of the focused pane and opens in a tab of
+The viewer reviews the repository of the focused pane (to review another one,
+see [below](#another-repository-from-scripts-and-keys)) and opens in a tab of
 its own, `Diff | <project>`, right after the tab you called it from, and
 switches to it; the tab you came from (a lead agent, say) stays untouched.
 `<project>` is the herdr workspace name when the repository is the workspace's
 own, otherwise the repository's folder name (a worktree, another checkout).
 Calling the same action again for the same repository switches to the open
 review and reloads it instead of opening another tab; `q` closes the tab and
-brings you back to where you were.
+brings you back to where you were. When the focused pane is not in a git
+repository, the action opens nothing and lists, in a notification, the
+repositories the workspace's panes work in, with the command that opens each.
 
 Pane placement and default arguments can be set in `config.env` in the folder
 that `herdr plugin config-dir seamdiff` prints:
@@ -83,7 +86,67 @@ that `herdr plugin config-dir seamdiff` prints:
 tab_position=next  # where the tab goes: next (default, after the current tab), first or last
 placement=dock     # tab (default), dock, overlay, zoomed or split
 args=-w            # e.g. always ignore whitespace
+fetch=true         # branch reviews fetch origin's default branch first (below)
 ```
+
+### Branch reviews
+
+`--branch` compares the working tree with its merge base with the default
+branch: the one origin's HEAD points to, else `origin/main` or
+`origin/master`, and only then a local `main` or `master`, which is often
+behind. The toolbar and the left editor show the base and where it came from,
+`base 3f2c1a9 (origin/main)`, and the ref's own tip when it has moved on
+since: `base 3f2c1a9 (origin/main @ a01e18e)`.
+
+`origin/main` is only as fresh as the last fetch. With `--fetch` (or
+`fetch=true`), a branch review fetches the default branch from origin when it
+opens, in the background: the review shows the local base at once and moves to
+the fresh one when the fetch is done. If the fetch fails (offline, no access),
+the review stays on the local base, says `not fetched` in the toolbar and why
+in the status bar. `F` fetches again and reloads. The fetch updates only
+origin's copy of that branch (`refs/remotes/origin/main`); see
+[Safety](#safety) for what else it does not do.
+
+### Another repository, from scripts and keys
+
+`seamdiff open-pane` is what the actions run, and you can run it yourself with
+any arguments: from a terminal or a script in a herdr pane, or from a key
+binding. It opens the review in the workspace it was called from, as the
+actions do, and reuses an open review of the same repository and arguments.
+
+```sh
+seamdiff open-pane --branch --agent back   # the repository herdr agent "back" works in
+seamdiff open-pane --branch -C ~/work/api  # the repository at a path
+seamdiff open-pane --branch --fetch        # the current directory's, fetching first
+seamdiff open-pane -h                      # all of it
+```
+
+`--agent` takes an agent's name as `herdr agent list` shows it (`herdr agent
+rename <pane> <name>` gives one) and reviews the repository of the directory
+it works in, a subfolder included. Without `-C` or `--agent`, `open-pane`
+reviews the current directory in a herdr pane, and the focused pane's
+directory from a key binding.
+
+The plugin folder's `bin/seamdiff` is the command to run. Put it on your
+`PATH` once, for key bindings and scripts, or use `cargo install seamdiff`
+(the pane still runs the plugin's own build):
+
+```sh
+ln -s ~/projects/herdr-seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
+```
+
+```toml
+[[keys.command]]
+key = "f10"
+type = "shell"
+command = "seamdiff open-pane --branch --fetch --agent back"
+description = "branch review of back"
+```
+
+herdr runs key commands with the `PATH` it was started with; where `seamdiff`
+is not on it, give the whole path (`$HOME/.local/bin/seamdiff open-pane …`).
+Errors from a key binding have no terminal to show in, so try the command in a
+pane first.
 
 ### Beside a lead agent
 
@@ -109,7 +172,8 @@ or take it from a [release](https://github.com/Neeeek/herdr-seamdiff/releases):
 ```sh
 seamdiff                  # HEAD ↔ working tree
 seamdiff --staged         # HEAD ↔ index
-seamdiff --branch         # merge base with main ↔ working tree
+seamdiff --branch         # merge base with origin/main ↔ working tree
+seamdiff --branch --fetch # the same, origin/main fetched first
 seamdiff main             # main ↔ working tree
 seamdiff HEAD~3 HEAD      # two revisions (also a..b, a...b)
 seamdiff --files a.txt b.txt
@@ -133,6 +197,7 @@ seamdiff -w               # ignore whitespace
 | `w`                        | ignore whitespace on / off (below)      |
 | `t`                        | show / hide the file tree               |
 | `r`                        | reload the changes                      |
+| `F`                        | fetch the base from origin, reload      |
 | `?`                        | all keys                                |
 | `q` `Esc`                  | close                                   |
 
@@ -166,6 +231,16 @@ came from somewhere else.
   since git-lfs relies on them. A `.git/config` does not travel with
   `git clone`, but it does with an archive: do not open reviews of unpacked
   repositories you do not trust, any more than you would run `git status` there.
+- Nothing goes over the network and nothing is written to the repository,
+  except with `--fetch` (or `fetch=true`, or `F`): then git fetches the default
+  branch from origin into `refs/remotes/origin/<branch>`, and nothing else
+  (no tags, no submodules, no `FETCH_HEAD`). The repository's hooks do not
+  run, `ext::` transports are refused, git never prompts, and it has no
+  terminal, so ssh and credential helpers cannot ask for a password over the
+  review; keys in an agent and stored credentials still work. The fetch gives
+  up after a minute. It does use the remote and the credentials setup from the
+  repository's `.git/config`, so leave `fetch=true` off if you open reviews of
+  repositories you do not trust.
 - Before reusing an open review, the plugin checks that the pane still runs
   the viewer it started (herdr reuses pane ids after a restart), so it never
   types into another pane.

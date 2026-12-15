@@ -2,12 +2,19 @@
 
 use std::fs::{self, File};
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// How long `--fetch` waits for the remote.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileStatus {
@@ -97,6 +104,7 @@ pub enum Content {
     Error(String),
 }
 
+#[derive(Clone)]
 pub struct Repo {
     pub root: PathBuf,
 }
@@ -182,18 +190,141 @@ impl Repo {
         }
     }
 
-    /// The branch new work is usually compared against: origin's HEAD, main or master.
+    /// What origin's HEAD points to, such as `origin/main`, if it is set.
+    fn origin_head(&self) -> Option<String> {
+        let s = self
+            .git(&["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+            .ok()?;
+        let s = s.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    }
+
+    /// The branch new work is usually compared against: what origin's HEAD
+    /// points to, else main or master, origin's copy before the local one
+    /// (which is often behind).
     fn default_branch(&self) -> Option<String> {
-        if let Ok(s) = self.git(&["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]) {
-            let s = s.trim();
-            if !s.is_empty() {
-                return Some(s.to_string());
-            }
+        self.origin_head().or_else(|| {
+            ["origin/main", "origin/master", "main", "master"]
+                .into_iter()
+                .find(|b| self.resolve(b).is_some())
+                .map(str::to_string)
+        })
+    }
+
+    /// The `--branch` comparison: merge base with the default branch ↔
+    /// working tree.
+    pub fn branch_spec(&self) -> Result<Spec> {
+        let base_ref = self.default_branch().ok_or_else(|| {
+            anyhow!("cannot find the default branch (origin/main, main or master)")
+        })?;
+        let tip = self
+            .resolve(&base_ref)
+            .ok_or_else(|| anyhow!("unknown revision: {base_ref}"))?;
+        let base = self
+            .git(&["merge-base", &base_ref, "HEAD"])
+            .map(|s| s.trim().to_string())?;
+        let tip_short = (tip != base).then(|| self.short(&tip));
+        Ok(Spec {
+            left: Source::Rev {
+                label: base_label(&self.short(&base), &base_ref, tip_short.as_deref()),
+                rev: base.clone(),
+            },
+            right: Source::Worktree,
+            list_args: vec![base],
+            include_untracked: true,
+        })
+    }
+
+    /// The branch `--fetch` brings from origin: the one origin's HEAD points
+    /// to, else main or master, whichever is known here.
+    fn fetch_branch(&self) -> Option<String> {
+        if let Some(h) = self.origin_head()
+            && let Some(b) = h.strip_prefix("origin/")
+        {
+            return Some(b.to_string());
         }
-        ["main", "master", "origin/main", "origin/master"]
+        ["main", "master"]
             .into_iter()
-            .find(|b| self.resolve(b).is_some())
+            .find(|b| self.resolve(&format!("origin/{b}")).is_some())
+            .or_else(|| {
+                ["main", "master"]
+                    .into_iter()
+                    .find(|b| self.resolve(b).is_some())
+            })
             .map(str::to_string)
+    }
+
+    /// Fetches the default branch from origin, for `--fetch`; Ok names the
+    /// ref it updated, Err says in a few words why it could not.
+    ///
+    /// Unlike everything else here this talks to the network and writes to
+    /// the repository (one remote-tracking ref), so it runs only when asked
+    /// and as little of the repository's own setup as fetching allows: no
+    /// hooks, no `ext::` transports, no submodules, no tags, no FETCH_HEAD,
+    /// no prompts. It has no terminal either (a new session), so ssh or a
+    /// credential helper cannot ask for a password over the viewer's screen;
+    /// keys from an agent and stored credentials still work.
+    pub fn fetch_base(&self) -> std::result::Result<String, String> {
+        let (ok, _, _) = self
+            .run(&["remote", "get-url", "origin"])
+            .map_err(|e| e.to_string())?;
+        if !ok {
+            return Err("no remote named origin".into());
+        }
+        let branch = self
+            .fetch_branch()
+            .ok_or("cannot tell which branch to fetch")?;
+        let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+        let mut cmd = git_cmd(&self.root);
+        cmd.args(["-c", "protocol.ext.allow=never"])
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"])
+            .args(["--no-write-fetch-head", "origin", &refspec])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .env("SSH_ASKPASS_REQUIRE", "never")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        // SAFETY: setsid is async-signal-safe and touches no memory.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("cannot run git: {e}"))?;
+        let mut stderr = child.stderr.take();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(e) = stderr.as_mut() {
+                let _ = e.read_to_string(&mut s);
+            }
+            let _ = tx.send(s);
+        });
+        let deadline = Instant::now() + FETCH_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break st,
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                Ok(None) => {
+                    // git leads its own process group: ssh goes with it.
+                    // SAFETY: plain syscall on a process group we started.
+                    unsafe {
+                        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                    }
+                    let _ = child.wait();
+                    return Err("timed out".into());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+        };
+        if status.success() {
+            return Ok(format!("origin/{branch}"));
+        }
+        // A daemon git started (a credential cache) may hold the pipe open.
+        let err = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+        Err(fetch_error(&err).unwrap_or_else(|| format!("git fetch failed ({status})")))
     }
 
     /// Turns command line arguments into a comparison:
@@ -229,18 +360,7 @@ impl Repo {
         }
 
         if branch {
-            let base_branch = self
-                .default_branch()
-                .ok_or_else(|| anyhow!("cannot find the default branch (main/master)"))?;
-            let base = self
-                .git(&["merge-base", &base_branch, "HEAD"])
-                .map(|s| s.trim().to_string())?;
-            return Ok(Spec {
-                left: self.rev_source(&base, &format!("merge-base {base_branch}")),
-                right: Source::Worktree,
-                list_args: vec![base],
-                include_untracked: true,
-            });
+            return self.branch_spec();
         }
 
         let (a, b, merge_base) = match revs {
@@ -366,6 +486,43 @@ impl Repo {
     }
 }
 
+/// The left label of a branch review: the merge base and the ref it came
+/// from, with the ref's own tip when it has moved on since.
+fn base_label(base: &str, from: &str, tip: Option<&str>) -> String {
+    match tip {
+        Some(tip) => format!("base {base} ({from} @ {tip})"),
+        None => format!("base {base} ({from})"),
+    }
+}
+
+/// The line of git's complaint worth showing: the first that says what
+/// went wrong (ssh's own comes before git's "fatal:"), without the prefix,
+/// shortened.
+fn fetch_error(stderr: &str) -> Option<String> {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let line = lines
+        .iter()
+        .find(|l| {
+            ["ssh: ", "fatal: ", "error: "]
+                .iter()
+                .any(|p| l.starts_with(p))
+        })
+        .or(lines.last())?;
+    let line = ["fatal: ", "error: "]
+        .iter()
+        .find_map(|p| line.strip_prefix(p))
+        .unwrap_or(line);
+    let mut s: String = line.chars().take(120).collect();
+    if line.chars().count() > 120 {
+        s.push('…');
+    }
+    Some(s)
+}
+
 pub fn read_file(p: &Path) -> Content {
     let meta = match fs::symlink_metadata(p) {
         Ok(m) => m,
@@ -424,6 +581,39 @@ pub fn split_lines(s: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_labels() {
+        assert_eq!(
+            base_label("3f2c1a9", "origin/main", None),
+            "base 3f2c1a9 (origin/main)"
+        );
+        assert_eq!(
+            base_label("3f2c1a9", "origin/main", Some("a01e18e")),
+            "base 3f2c1a9 (origin/main @ a01e18e)"
+        );
+    }
+
+    #[test]
+    fn fetch_errors() {
+        assert_eq!(fetch_error(""), None);
+        assert_eq!(
+            fetch_error("fatal: unable to access 'https://x/': Could not resolve host: x\n\n"),
+            Some("unable to access 'https://x/': Could not resolve host: x".into())
+        );
+        assert_eq!(
+            fetch_error(&"e".repeat(200)).map(|s| s.chars().count()),
+            Some(121)
+        );
+        let ssh = "ssh: Could not resolve hostname x: Name or service not known\n\
+                   fatal: Could not read from remote repository.\n\n\
+                   Please make sure you have the correct access rights\n\
+                   and the repository exists.\n";
+        assert_eq!(
+            fetch_error(ssh),
+            Some("ssh: Could not resolve hostname x: Name or service not known".into())
+        );
+    }
 
     #[test]
     fn splits_like_git() {

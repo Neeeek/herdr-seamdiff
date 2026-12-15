@@ -1,5 +1,10 @@
-//! The herdr side: opening the viewer in a plugin pane for the directory of
-//! the pane the user is looking at, and handing focus back when it closes.
+//! The herdr side: opening the viewer in a plugin pane, and handing focus
+//! back when it closes.
+//!
+//! The repository is the one named with `-C <dir>` or `--agent <name>` (the
+//! directory a herdr agent works in), else the focused pane's (from a plugin
+//! action). `open-pane` also runs from scripts and key bindings, where herdr
+//! gives no plugin environment; what it needs is then worked out here.
 //!
 //! By default the viewer gets a tab of its own, "Diff | <project>", right
 //! after the tab it was called from (which stays as it was), and that tab is
@@ -13,6 +18,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -24,10 +30,75 @@ use crate::unicode;
 
 const DEFAULT_PLACEMENT: &str = "tab";
 
+const OPEN_PANE_USAGE: &str = "\
+seamdiff open-pane: open the viewer in a herdr pane
+
+Usage:
+  seamdiff open-pane [-C <dir>] [--agent <name>] [viewer arguments]
+
+  -C <dir>          review the repository at <dir>
+  --agent <name>    review the repository a herdr agent works in
+                    (its name as `herdr agent list` shows it)
+  viewer arguments  as for seamdiff itself: --staged, --branch, --fetch, -w,
+                    revisions
+
+Without -C or --agent: from a plugin action, the focused pane's repository;
+run in a herdr pane (a terminal, a script), the current directory's;
+elsewhere (a key binding), the focused pane's. The review opens in the
+workspace it was called from; calling it again for the same repository and
+arguments switches to it and reloads it.
+";
+
+fn plugin_id() -> String {
+    env::var("HERDR_PLUGIN_ID").unwrap_or_else(|_| "seamdiff".into())
+}
+
+/// The plugin directories herdr gives its actions and panes. `open-pane`
+/// run from a script or a key binding gets none: they are worked out the
+/// way herdr lays them out (set once, by `open_pane`).
+struct Dirs {
+    state: Option<PathBuf>,
+    config: Option<PathBuf>,
+}
+
+static OUTSIDE_PLUGIN: OnceLock<Dirs> = OnceLock::new();
+
+fn home() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+fn xdg(var: &str, fallback: &str) -> Option<PathBuf> {
+    env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(home()?.join(fallback)))
+}
+
+fn outside_plugin_dirs() -> Dirs {
+    let id = plugin_id();
+    let state = xdg("XDG_STATE_HOME", ".local/state").map(|s| s.join("herdr/plugins").join(&id));
+    let config = Command::new(herdr_bin())
+        .args(["plugin", "config-dir", &id])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+        .filter(|p| p.is_absolute());
+    Dirs { state, config }
+}
+
+fn config_dir() -> Option<PathBuf> {
+    env::var_os("HERDR_PLUGIN_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| OUTSIDE_PLUGIN.get()?.config.clone())
+}
+
 /// `KEY=VALUE` lines from the plugin's config.env (see `herdr plugin config-dir`).
 fn config(key: &str) -> Option<String> {
-    let dir = env::var_os("HERDR_PLUGIN_CONFIG_DIR")?;
-    let text = fs::read_to_string(PathBuf::from(dir).join("config.env")).ok()?;
+    let dir = config_dir()?;
+    let text = fs::read_to_string(dir.join("config.env")).ok()?;
     text.lines().find_map(|l| {
         let l = l.trim();
         if l.starts_with('#') {
@@ -62,7 +133,7 @@ fn call(args: &[&str]) -> Result<Value> {
 /// Calls a socket API method directly, for what the CLI does not offer
 /// (moving a tab, exporting a layout, moving a pane between tabs).
 pub(crate) fn api(method: &str, params: Value) -> Result<Value> {
-    let path = env::var_os("HERDR_SOCKET_PATH").context("HERDR_SOCKET_PATH is not set")?;
+    let path = socket_path().context("cannot tell where the herdr socket is")?;
     let mut sock = UnixStream::connect(&path).context("cannot reach the herdr socket")?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))?;
     let req = json!({ "id": "seamdiff", "method": method, "params": params });
@@ -76,9 +147,16 @@ pub(crate) fn api(method: &str, params: Value) -> Result<Value> {
     Ok(answer)
 }
 
+/// herdr's socket: given to its panes, else in its config folder.
+fn socket_path() -> Option<PathBuf> {
+    env::var_os("HERDR_SOCKET_PATH")
+        .map(PathBuf::from)
+        .or_else(|| Some(xdg("XDG_CONFIG_HOME", ".config")?.join("herdr/herdr.sock")))
+}
+
 /// Sends a socket API request without waiting for the answer.
 pub(crate) fn api_no_wait(method: &str, params: Value) -> Result<()> {
-    let path = env::var_os("HERDR_SOCKET_PATH").context("HERDR_SOCKET_PATH is not set")?;
+    let path = socket_path().context("cannot tell where the herdr socket is")?;
     let mut sock = UnixStream::connect(&path).context("cannot reach the herdr socket")?;
     let req = json!({ "id": "seamdiff", "method": method, "params": params });
     writeln!(sock, "{req}")?;
@@ -169,9 +247,21 @@ pub fn notify(body: &str) {
             "show",
             "SeamDiff",
             "--body",
-            &unicode::clean(body),
+            &unicode::clean(&one_line(body)),
         ])
         .output();
+}
+
+/// A message of several lines as one, for a notification.
+fn one_line(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if !out.is_empty() {
+            out.push_str(if out.ends_with(':') { " " } else { " · " });
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -179,7 +269,9 @@ pub fn notify(body: &str) {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn state_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(env::var_os("HERDR_PLUGIN_STATE_DIR")?);
+    let dir = env::var_os("HERDR_PLUGIN_STATE_DIR")
+        .map(PathBuf::from)
+        .or_else(|| OUTSIDE_PLUGIN.get()?.state.clone())?;
     fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }
@@ -282,28 +374,417 @@ fn tab_label(project: &str, args: &[String]) -> String {
     unicode::clean(&label)
 }
 
-pub fn open_pane(args: &[String]) -> Result<()> {
-    let ctx: Value = env::var("HERDR_PLUGIN_CONTEXT_JSON")
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Value::Null);
-    let pick = |k: &str| {
-        ctx.get(k)
+/// Where `open-pane` was called from: the pane, its tab and workspace, and
+/// the directory to review when none is named.
+#[derive(Debug, Default)]
+struct Origin {
+    pane: Option<String>,
+    tab: Option<String>,
+    workspace: Option<String>,
+    workspace_label: Option<String>,
+    workspace_cwd: Option<String>,
+    cwd: Option<PathBuf>,
+}
+
+impl Origin {
+    fn find() -> Origin {
+        let here = || env::current_dir().ok();
+        if let Some(ctx) = env::var("HERDR_PLUGIN_CONTEXT_JSON")
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        {
+            let pick = |k: &str| {
+                ctx.get(k)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            };
+            let pane = pick("focused_pane_id").or_else(|| env::var("HERDR_PANE_ID").ok());
+            let tab = pick("tab_id")
+                .or_else(|| env::var("HERDR_TAB_ID").ok())
+                .or_else(|| pane_field(pane.as_deref()?, "tab_id"));
+            return Origin {
+                cwd: pick("focused_pane_cwd")
+                    .or_else(|| pick("workspace_cwd"))
+                    .map(PathBuf::from)
+                    .or_else(here),
+                pane,
+                tab,
+                workspace: pick("workspace_id"),
+                workspace_label: pick("workspace_label"),
+                workspace_cwd: pick("workspace_cwd"),
+            };
+        }
+        // A script or a terminal in a herdr pane: that pane and the current
+        // directory. Anywhere else (a key binding): the focused pane.
+        let in_pane = env::var_os("HERDR_PANE_ID").is_some();
+        let args: &[&str] = if in_pane {
+            &["pane", "current", "--current"]
+        } else {
+            &["pane", "current"]
+        };
+        let pane = call(args)
+            .ok()
+            .and_then(|v| v.pointer("/result/pane").cloned());
+        let get = |k: &str| {
+            pane.as_ref()?
+                .get(k)?
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let cwd = if in_pane {
+            here()
+        } else {
+            get("foreground_cwd")
+                .or_else(|| get("cwd"))
+                .map(PathBuf::from)
+                .or_else(here)
+        };
+        Origin {
+            pane: get("pane_id"),
+            tab: get("tab_id"),
+            workspace: get("workspace_id"),
+            cwd,
+            ..Origin::default()
+        }
+    }
+}
+
+fn pane_field(pane: &str, field: &str) -> Option<String> {
+    let info = call(&["pane", "get", pane]).ok()?;
+    info.pointer(&format!("/result/pane/{field}"))?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// `open-pane`'s own options; everything else goes to the viewer.
+#[derive(Debug, Default, PartialEq)]
+struct PaneOpts {
+    dir: Option<String>,
+    agent: Option<String>,
+    viewer: Vec<String>,
+}
+
+fn parse_pane_args(args: &[String]) -> Result<PaneOpts> {
+    let mut o = PaneOpts::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-C" => o.dir = Some(it.next().context("-C needs a directory")?.clone()),
+            "--agent" => o.agent = Some(it.next().context("--agent needs a name")?.clone()),
+            "--" => {
+                o.viewer.push(a.clone());
+                o.viewer.extend(it.by_ref().cloned());
+            }
+            _ => o.viewer.push(a.clone()),
+        }
+    }
+    Ok(o)
+}
+
+/// A live agent as `herdr agent list` gives it.
+struct Agent {
+    name: Option<String>,
+    pane: String,
+    workspace: Option<String>,
+    cwd: Option<String>,
+}
+
+fn agents() -> Result<Vec<Agent>> {
+    let v = call(&["agent", "list"])?;
+    let list = v
+        .pointer("/result/agents")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let s = |a: &Value, k: &str| {
+        a.get(k)
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    let cwd = pick("focused_pane_cwd")
-        .or_else(|| pick("workspace_cwd"))
-        .or_else(|| env::current_dir().ok().map(|p| p.display().to_string()))
-        .context("cannot tell which directory to review")?;
-    let root_dir = repo_root(&cwd);
-    let root = root_dir.display().to_string();
+    Ok(list
+        .iter()
+        .filter_map(|a| {
+            Some(Agent {
+                name: s(a, "name"),
+                pane: s(a, "pane_id")?,
+                workspace: s(a, "workspace_id"),
+                cwd: s(a, "foreground_cwd").or_else(|| s(a, "cwd")),
+            })
+        })
+        .collect())
+}
+
+/// The directory the agent called `name` works in: one in the workspace
+/// the call came from first. herdr keeps names unique, but says so only in
+/// its documentation.
+fn agent_dir(name: &str, workspace: Option<&str>) -> Result<PathBuf> {
+    let all = agents()?;
+    let named: Vec<&Agent> = all
+        .iter()
+        .filter(|a| a.name.as_deref() == Some(name))
+        .collect();
+    let here: Vec<&Agent> = named
+        .iter()
+        .copied()
+        .filter(|a| workspace.is_some() && a.workspace.as_deref() == workspace)
+        .collect();
+    let agent = match (here.as_slice(), named.as_slice()) {
+        ([one], _) | ([], [one]) => *one,
+        ([], []) => {
+            let mut names: Vec<&str> = all.iter().filter_map(|a| a.name.as_deref()).collect();
+            names.sort_unstable();
+            names.dedup();
+            if names.is_empty() {
+                bail!(
+                    "no agent named {name}: no agent has a name (herdr agent rename <pane> <name>)"
+                );
+            }
+            bail!("no agent named {name}; agents: {}", names.join(", "));
+        }
+        (_, many) => {
+            let panes: Vec<&str> = many.iter().map(|a| a.pane.as_str()).collect();
+            bail!(
+                "more than one agent is named {name} (panes {})",
+                panes.join(", ")
+            );
+        }
+    };
+    agent
+        .cwd
+        .as_deref()
+        .map(PathBuf::from)
+        .with_context(|| format!("herdr does not say where agent {name} works"))
+}
+
+fn expand_tilde(p: &str) -> PathBuf {
+    match (p.strip_prefix("~/"), home()) {
+        (Some(rest), Some(h)) => h.join(rest),
+        _ if p == "~" => home().unwrap_or_else(|| PathBuf::from(p)),
+        _ => PathBuf::from(p),
+    }
+}
+
+/// `p` with the home folder written as `~`, for messages.
+fn tilde(p: &Path) -> String {
+    match home().and_then(|h| p.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => p.display().to_string(),
+    }
+}
+
+/// `s` as a shell word.
+fn shell_word(s: &str) -> String {
+    let plain = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./:=@%+,~".contains(c));
+    if plain {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+/// How to call seamdiff from a shell, for messages.
+fn self_command() -> String {
+    let on_path = env::var_os("PATH")
+        .is_some_and(|p| env::split_paths(&p).any(|d| d.join("seamdiff").is_file()));
+    if on_path {
+        return "seamdiff".into();
+    }
+    // The plugin's launcher, not the build it starts (dist/ or target/).
+    let exe = env::current_exe().ok();
+    let launcher = env::var_os("HERDR_PLUGIN_ROOT")
+        .map(PathBuf::from)
+        .or_else(|| {
+            exe.as_deref()?
+                .ancestors()
+                .find(|d| d.join("herdr-plugin.toml").is_file())
+                .map(Path::to_path_buf)
+        })
+        .map(|root| root.join("bin/seamdiff"))
+        .filter(|p| p.is_file());
+    launcher
+        .or(exe)
+        .map(|p| shell_word(&tilde(&p)))
+        .unwrap_or_else(|| "seamdiff".into())
+}
+
+/// A repository some pane of the workspace works in, and who works there.
+struct Found {
+    root: PathBuf,
+    who: Vec<String>,
+    agent: Option<String>,
+}
+
+fn repos_in(workspace: Option<&str>) -> Vec<Found> {
+    let mut args = vec!["pane", "list"];
+    if let Some(ws) = workspace {
+        args.extend(["--workspace", ws]);
+    }
+    let Ok(v) = call(&args) else {
+        return Vec::new();
+    };
+    let names: Vec<(String, String)> = agents()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|a| Some((a.pane, a.name?)))
+        .collect();
+    // Reviews open in the workspace are not somebody working there.
+    let reviews: Vec<String> = state_dir()
+        .map(|d| load_reviews(&d))
+        .unwrap_or_default()
+        .values()
+        .filter_map(|v| Some(v.get("pane")?.as_str()?.to_string()))
+        .collect();
+    let panes = v
+        .pointer("/result/panes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut found: Vec<Found> = Vec::new();
+    for p in &panes {
+        let s = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let (Some(id), Some(dir)) = (s("pane_id"), s("foreground_cwd").or_else(|| s("cwd"))) else {
+            continue;
+        };
+        if reviews.iter().any(|r| r == id) {
+            continue;
+        }
+        let Ok(repo) = Repo::discover(Path::new(dir)) else {
+            continue;
+        };
+        let agent = names.iter().find(|(p, _)| p == id).map(|(_, n)| n.clone());
+        let who = agent
+            .clone()
+            .or_else(|| s("label").map(str::to_string))
+            .unwrap_or_else(|| format!("pane {id}"));
+        match found.iter_mut().find(|f| same_dir(&f.root, &repo.root)) {
+            Some(f) => {
+                if !f.who.contains(&who) {
+                    f.who.push(who);
+                }
+                if f.agent.is_none() {
+                    f.agent = agent;
+                }
+            }
+            None => found.push(Found {
+                root: repo.root,
+                who: vec![who],
+                agent,
+            }),
+        }
+    }
+    found
+}
+
+/// The error for a call that names no repository from a directory outside
+/// of one: the repositories of the workspace, and how to open each.
+fn no_repository(dir: &Path, found: &[Found], args: &[String]) -> String {
+    let mut msg = format!("{} is not in a git repository.", tilde(dir));
+    if found.is_empty() {
+        msg.push_str(" Name one with -C <dir> or --agent <name>.");
+        return msg;
+    }
+    msg.push_str(" Repositories in this workspace:");
+    let cmd = self_command();
+    let args: String = args.iter().map(|a| format!(" {}", shell_word(a))).collect();
+    for f in found {
+        let target = match &f.agent {
+            Some(name) => format!("--agent {name}"),
+            None => format!("-C {}", shell_word(&tilde(&f.root))),
+        };
+        msg.push_str(&format!(
+            "\n  {} → {}:  {cmd} open-pane{args} {target}",
+            f.who.join(", "),
+            tilde(&f.root)
+        ));
+    }
+    msg
+}
+
+fn truthy(v: &str) -> bool {
+    matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+pub fn open_pane(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{OPEN_PANE_USAGE}");
+        return Ok(());
+    }
+    if env::var_os("HERDR_PLUGIN_STATE_DIR").is_none()
+        || env::var_os("HERDR_PLUGIN_CONFIG_DIR").is_none()
+    {
+        let _ = OUTSIDE_PLUGIN.set(outside_plugin_dirs());
+    }
+    let origin = Origin::find();
 
     let mut all_args: Vec<String> = config("args")
         .map(|a| a.split_whitespace().map(String::from).collect())
         .unwrap_or_default();
     all_args.extend(args.iter().cloned());
+    let opts = parse_pane_args(&all_args)?;
+    let mut viewer = opts.viewer.clone();
+    let has = |v: &[String], a: &str| v.iter().any(|x| x == a);
+    if has(&viewer, "--branch")
+        && !has(&viewer, "--fetch")
+        && config("fetch").is_some_and(|v| truthy(&v))
+    {
+        viewer.push("--fetch".into());
+    }
+    // Wrong arguments are reported here, not by a pane that opens to show them.
+    if let Err(e) = crate::parse(viewer.clone()) {
+        bail!("{}", e.to_string().lines().next().unwrap_or_default());
+    }
+    // What tells two reviews apart, and their tab label: --fetch is how one
+    // is loaded, not a different one.
+    let what: Vec<String> = viewer.iter().filter(|a| *a != "--fetch").cloned().collect();
+    let fetch = has(&viewer, "--fetch");
+
+    // The directory to review: named, or the caller's.
+    let (dir, named) = match (&opts.agent, &opts.dir) {
+        (Some(name), dir) => {
+            let agent = agent_dir(name, origin.workspace.as_deref())?;
+            let dir = dir
+                .as_deref()
+                .map_or(agent.clone(), |d| agent.join(expand_tilde(d)));
+            (dir, Some(format!("--agent {name}")))
+        }
+        (None, Some(d)) => {
+            let base = env::current_dir().unwrap_or_default();
+            (base.join(expand_tilde(d)), Some("-C".to_string()))
+        }
+        (None, None) => (
+            origin
+                .cwd
+                .clone()
+                .context("cannot tell which directory to review")?,
+            None,
+        ),
+    };
+    if !dir.is_dir() {
+        bail!("not a directory: {}", tilde(&dir));
+    }
+    let root_dir = match Repo::discover(&dir) {
+        Ok(r) => r.root,
+        // Two files need no repository.
+        Err(_) if has(&viewer, "--files") => dir.clone(),
+        Err(_) => match &named {
+            Some(how) => bail!("{how}: {} is not in a git repository", tilde(&dir)),
+            None => bail!(
+                "{}",
+                no_repository(&dir, &repos_in(origin.workspace.as_deref()), args)
+            ),
+        },
+    };
+    let root = root_dir.display().to_string();
+    let cwd = dir.display().to_string();
 
     let mut placement = env::var("SEAMDIFF_PLACEMENT")
         .ok()
@@ -311,23 +792,12 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| DEFAULT_PLACEMENT.into());
 
-    let focused_pane = pick("focused_pane_id").or_else(|| env::var("HERDR_PANE_ID").ok());
-    let origin_tab = pick("tab_id")
-        .or_else(|| env::var("HERDR_TAB_ID").ok())
-        .or_else(|| {
-            let pane = focused_pane.as_deref()?;
-            let info = call(&["pane", "get", pane]).ok()?;
-            info.pointer("/result/pane/tab_id")?
-                .as_str()
-                .map(str::to_string)
-        });
-
     // Panes a review covered and could not put back (its pane was killed)
     // go back first.
     dock::heal();
     // `dock` covers the second half of a split tab; a tab that is not split
     // has nothing to cover, so the review gets a tab of its own.
-    let dock = match (placement.as_str(), &origin_tab) {
+    let dock = match (placement.as_str(), &origin.tab) {
         ("dock", Some(tab)) => dock::plan(tab),
         _ => None,
     };
@@ -336,15 +806,16 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     }
 
     let state = state_dir();
-    let key = format!("{root}\n{}\n{placement}", all_args.join(" "));
+    let key = format!("{root}\n{}\n{placement}", what.join(" "));
 
-    // Already reviewing this repository: go there and reload.
+    // Already reviewing this repository: go there and reload (fetching
+    // first when asked to).
     if let Some(dir) = &state {
         let mut reviews = load_reviews(dir);
         if let Some((pane, review_tab)) = live_review(&reviews, &key)
             && call(&["plugin", "pane", "focus", &pane]).is_ok()
         {
-            if let Some(t) = &origin_tab
+            if let Some(t) = &origin.tab
                 && Some(t) != review_tab.as_ref()
             {
                 let _ = fs::write(return_file(dir, &pane), t);
@@ -352,7 +823,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             if let Some(t) = &review_tab {
                 let _ = call(&["tab", "focus", t]);
             }
-            let _ = call(&["pane", "send-keys", &pane, "r"]);
+            let _ = call(&["pane", "send-keys", &pane, if fetch { "F" } else { "r" }]);
             return Ok(());
         }
         // Gone or not ours any more: forget it and open a new one.
@@ -361,7 +832,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         }
     }
 
-    let plugin = env::var("HERDR_PLUGIN_ID").unwrap_or_else(|_| "seamdiff".into());
+    let plugin = plugin_id();
     let mut cmd: Vec<String> = [
         "plugin",
         "pane",
@@ -379,8 +850,11 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     };
     push("--cwd", &cwd);
     push("--env", &format!("SEAMDIFF_CWD={cwd}"));
-    if !all_args.is_empty() {
-        push("--env", &format!("SEAMDIFF_ARGS={}", all_args.join(" ")));
+    if !viewer.is_empty() {
+        // The whole arguments, and for a viewer older than this one, the
+        // line it splits at blanks.
+        push("--env", &format!("SEAMDIFF_ARGV={}", json!(viewer)));
+        push("--env", &format!("SEAMDIFF_ARGS={}", viewer.join(" ")));
     }
     // Each placement takes its own kind of target: overlay and popup always
     // cover the active pane and refuse targets, a tab may name its workspace,
@@ -402,15 +876,15 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             }
         }
         "tab" => {
-            if let Some(ws) = pick("workspace_id") {
-                push("--workspace", &ws);
+            if let Some(ws) = &origin.workspace {
+                push("--workspace", ws);
             }
-            if let Some(t) = &origin_tab {
+            if let Some(t) = &origin.tab {
                 push("--env", &format!("SEAMDIFF_RETURN_TAB={t}"));
             }
         }
         "split" | "zoomed" => {
-            if let Some(pane) = &focused_pane {
+            if let Some(pane) = &origin.pane {
                 push("--target-pane", pane);
             }
         }
@@ -435,8 +909,8 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             plan,
             pane,
             terminal,
-            pick("workspace_id").as_deref(),
-            focused_pane.as_deref(),
+            origin.workspace.as_deref(),
+            origin.pane.as_deref(),
         )?;
     }
     if placement == "tab"
@@ -444,11 +918,11 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     {
         let project = project_name(
             &root_dir,
-            pick("workspace_label").as_deref(),
-            pick("workspace_cwd").as_deref(),
+            origin.workspace_label.as_deref(),
+            origin.workspace_cwd.as_deref(),
         );
-        let _ = call(&["tab", "rename", tab, &tab_label(&project, &all_args)]);
-        let _ = place_tab(tab, pick("workspace_id").as_deref(), origin_tab.as_deref());
+        let _ = call(&["tab", "rename", tab, &tab_label(&project, &what)]);
+        let _ = place_tab(tab, origin.workspace.as_deref(), origin.tab.as_deref());
         // `--focus` focuses the pane but leaves another tab on screen.
         let _ = call(&["tab", "focus", tab]);
     }
@@ -503,6 +977,72 @@ mod tests {
             tab_label("myapp", &["--staged".into()]),
             "Diff | myapp (staged)"
         );
+    }
+
+    #[test]
+    fn pane_args() {
+        let v = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(
+            parse_pane_args(&v("--branch --agent back -w")).unwrap(),
+            PaneOpts {
+                dir: None,
+                agent: Some("back".into()),
+                viewer: v("--branch -w"),
+            }
+        );
+        assert_eq!(
+            parse_pane_args(&v("-C sub --fetch --branch -- -C")).unwrap(),
+            PaneOpts {
+                dir: Some("sub".into()),
+                agent: None,
+                viewer: v("--fetch --branch -- -C"),
+            }
+        );
+        assert!(parse_pane_args(&v("--agent")).is_err());
+    }
+
+    #[test]
+    fn shell_words() {
+        assert_eq!(shell_word("~/work/app"), "~/work/app");
+        assert_eq!(shell_word("--branch"), "--branch");
+        assert_eq!(shell_word("my app"), "'my app'");
+        assert_eq!(shell_word("it's"), r"'it'\''s'");
+        assert_eq!(shell_word(""), "''");
+    }
+
+    #[test]
+    fn no_repository_lists_the_workspace() {
+        let found = [
+            Found {
+                root: PathBuf::from("/nonexistent/OrgMapsv2"),
+                who: vec!["back".into()],
+                agent: Some("back".into()),
+            },
+            Found {
+                root: PathBuf::from("/nonexistent/my tools"),
+                who: vec!["Subagents".into()],
+                agent: None,
+            },
+        ];
+        let msg = no_repository(Path::new("/nonexistent"), &found, &["--branch".into()]);
+        let lines: Vec<&str> = msg.lines().collect();
+        assert_eq!(
+            lines[0],
+            "/nonexistent is not in a git repository. Repositories in this workspace:"
+        );
+        assert!(lines[1].starts_with("  back → /nonexistent/OrgMapsv2:  "));
+        assert!(lines[1].ends_with(" open-pane --branch --agent back"));
+        assert!(lines[2].ends_with(" open-pane --branch -C '/nonexistent/my tools'"));
+        assert_eq!(
+            no_repository(Path::new("/nonexistent"), &[], &[]),
+            "/nonexistent is not in a git repository. Name one with -C <dir> or --agent <name>."
+        );
+    }
+
+    #[test]
+    fn one_line_messages() {
+        assert_eq!(one_line("a b:\n  x\n\n  y"), "a b: x · y");
+        assert_eq!(one_line("single"), "single");
     }
 
     #[test]

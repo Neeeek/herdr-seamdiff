@@ -16,6 +16,11 @@ lines: each editor shows its file as it is, and the two scroll together.
 - Syntax highlighting comes from syntect with bat's syntaxes, in a dark scheme.
 - Scrolling stays in step: the editor you scroll leads, and the other one keeps
   the matching line a third of the way down the screen.
+- A new or deleted file has nothing to compare with: it takes the whole width,
+  as plain code, and its header says whether it is new, deleted, or new and
+  not added to git yet (untracked).
+- The tree colors files as JetBrains IDEs do: blue modified, green new, orange
+  new but untracked, gray and struck through deleted.
 - Bands are drawn with eighth-block characters, so their curves move in 1/8 of a
   row.
 - Built to open repositories you do not trust (see [Safety](#safety)).

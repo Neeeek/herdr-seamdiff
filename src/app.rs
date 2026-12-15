@@ -120,7 +120,9 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    pub fn compute(area: Rect, show_tree: bool, nums_w: u16) -> Geometry {
+    /// `single`: the one side a new or deleted file has, shown across the
+    /// whole width; the other side and the connector get no room.
+    pub fn compute(area: Rect, show_tree: bool, nums_w: u16, single: Option<Side>) -> Geometry {
         let mut g = Geometry {
             area,
             ..Default::default()
@@ -142,6 +144,18 @@ impl Geometry {
         let dw = w.saturating_sub(dx - x);
         g.scrollbar = Rect::new((dx + dw).saturating_sub(1), body_y, 1.min(dw), body_h);
         let cw = dw.saturating_sub(1);
+        if let Some(side) = single {
+            let nums_w = nums_w.min(cw);
+            let nums = Rect::new(dx, body_y, nums_w, body_h);
+            let code = Rect::new(dx + nums_w, body_y, cw - nums_w, body_h);
+            let none = Rect::new(dx, body_y, 0, body_h);
+            g.conn = none;
+            (g.left_nums, g.left_code, g.right_nums, g.right_code) = match side {
+                Side::Left => (nums, code, none, none),
+                Side::Right => (none, none, nums, code),
+            };
+            return g;
+        }
         let conn_w = if cw >= 120 {
             6
         } else if cw >= 70 {
@@ -296,7 +310,20 @@ impl App {
 
     pub fn set_area(&mut self, area: Rect) {
         let nums = self.nums_width();
-        self.geom = Geometry::compute(area, self.show_tree, nums);
+        self.geom = Geometry::compute(area, self.show_tree, nums, self.single());
+    }
+
+    /// The only side of a new file (right) or a deleted one (left): there is
+    /// nothing to compare it with, so it is shown alone, across the width.
+    pub fn single(&self) -> Option<Side> {
+        let f = self.file()?;
+        if !f.status.has_left() {
+            Some(Side::Right)
+        } else if !f.status.has_right() {
+            Some(Side::Left)
+        } else {
+            None
+        }
     }
 
     pub fn relayout(&mut self) {
@@ -427,7 +454,7 @@ impl App {
         }
         self.relayout();
         self.hscroll = 0;
-        self.master = Side::Right;
+        self.master = self.single().unwrap_or(Side::Right);
         self.top = 0;
         self.nav = None;
         if self.view().is_some_and(|v| !v.blocks.is_empty()) {
@@ -595,10 +622,12 @@ impl App {
     }
 
     pub fn scroll(&mut self, side: Side, delta: isize) {
+        let single = self.single();
+        let side = single.unwrap_or(side);
         self.set_master(side);
         let before = self.top;
         self.top = (self.top + delta).clamp(0, self.max_top(side));
-        if self.top == before && delta != 0 {
+        if self.top == before && delta != 0 && single.is_none() {
             // This side is at its end: let the other one carry on.
             let other = side.other();
             self.set_master(other);
@@ -835,6 +864,9 @@ impl App {
             KeyCode::Char('N') | KeyCode::Char('p') => return self.prev_diff(),
             KeyCode::F(7) => return self.prev_diff(),
             KeyCode::Up if alt || (ctrl && shift) => return self.prev_diff(),
+            KeyCode::Char('s') if self.single().is_some() => {
+                return self.say("This file has one side only");
+            }
             KeyCode::Char('s') => {
                 self.kb_side = self.kb_side.other();
                 self.say(format!(
@@ -999,5 +1031,44 @@ impl App {
         let line = (frac * self.n_lines(side) as f64) as isize;
         self.master = side;
         self.top = (line - self.geom.body_h as isize / 2).clamp(0, self.max_top(side));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_alone_takes_the_width() {
+        let area = Rect::new(0, 0, 100, 20);
+        let two = Geometry::compute(area, false, 5, None);
+        assert!(two.left_code.width > 0 && two.conn.width > 0 && two.right_code.width > 0);
+
+        // New: the right side, numbers first, up to the scrollbar.
+        let g = Geometry::compute(area, false, 5, Some(Side::Right));
+        assert_eq!(
+            (g.left_nums.width, g.left_code.width, g.conn.width),
+            (0, 0, 0)
+        );
+        assert_eq!(
+            (g.right_nums.x, g.right_nums.width, g.right_code.x),
+            (0, 5, 5)
+        );
+        assert_eq!(g.right_code.right(), g.scrollbar.x);
+
+        // Deleted: the left side, laid out the same way.
+        let g = Geometry::compute(area, false, 5, Some(Side::Left));
+        assert_eq!(
+            (g.right_nums.width, g.right_code.width, g.conn.width),
+            (0, 0, 0)
+        );
+        assert_eq!((g.left_nums.x, g.left_nums.width, g.left_code.x), (0, 5, 5));
+        assert_eq!(g.left_code.right(), g.scrollbar.x);
+        assert_eq!(g.side_at(Position::new(60, 5)), Some(Side::Left));
+
+        // Beside the tree.
+        let g = Geometry::compute(area, true, 5, Some(Side::Right));
+        assert_eq!(g.right_nums.x, g.tree.right() + 1);
+        assert_eq!(g.right_code.right(), g.scrollbar.x);
     }
 }

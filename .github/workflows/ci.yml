@@ -22,8 +22,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The platforms herdr-plugin.toml declares.
-        os: [ubuntu-latest, macos-latest]
+        # The platforms herdr-plugin.toml declares. macOS runs on pull
+        # requests only: what is merged to main was tested there already,
+        # and GitHub is often short of macOS runners (retry.yml reruns jobs
+        # that got none).
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

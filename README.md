@@ -296,7 +296,9 @@ cargo run -- -C ../some-repo --snapshot frame.svg --size 200x50 --keys "n n"
 ```
 
 Pull requests run formatting, clippy and the tests on Linux and macOS, and
-check the minimum Rust version; `main` is also audited weekly against the
+check the minimum Rust version; a merge to `main` runs them again on Linux.
+Jobs that GitHub finds no runner for (macOS runners run short at times) are
+rerun automatically, up to 3 times. `main` is also audited weekly against the
 RustSec advisory database. Changes are listed in [CHANGELOG.md](CHANGELOG.md),
 and security reports go through [SECURITY.md](SECURITY.md).
 

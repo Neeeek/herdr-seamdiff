@@ -1,8 +1,17 @@
 #!/bin/sh
 # Starts seamdiff from the plugin folder: the release build that
 # scripts/install.sh downloaded (dist/), or one built from source (target/),
-# whichever is newer.
-root="${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+# whichever is newer. It may be called through a symlink (one in ~/.local/bin,
+# say, for scripts and key bindings): the plugin folder is where the link leads.
+self="$0"
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+root="${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$self")/.." && pwd)}"
 built="$root/target/release/seamdiff"
 downloaded="$root/dist/seamdiff"
 if [ -x "$built" ] && { [ ! -x "$downloaded" ] || [ "$built" -nt "$downloaded" ]; }; then

@@ -6,6 +6,35 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `open-pane -C <dir>` and `open-pane --agent <name>`: review the repository
+  at a path, or the one a herdr agent works in, from wherever the review is
+  called; the tab label and the reuse of an open review follow that
+  repository.
+- `open-pane` runs from scripts, terminals in herdr panes and key bindings,
+  with any arguments, outside the plugin's actions (`open-pane -h`).
+- `--fetch` (and `fetch=true` in `config.env`): a branch review fetches the
+  default branch from origin first, in the background; offline it stays on
+  the local base and says so in the toolbar. `F` fetches again.
+- The base of a branch review shows in the toolbar and the editor header as
+  `base 3f2c1a9 (origin/main)`, with the ref's tip when it has moved on:
+  `base 3f2c1a9 (origin/main @ a01e18e)`.
+
+### Changed
+
+- `--branch` prefers `origin/main` and `origin/master` to a local `main` or
+  `master`, which is often behind (origin's HEAD still comes first).
+- A review called from a pane outside any git repository opens nothing and
+  lists the repositories of the workspace's panes, with the command that
+  opens each.
+- Arguments reach the review pane whole: a path with a space stays one.
+
+### Fixed
+
+- On a narrow toolbar, what is compared no longer overwrites the difference
+  count; the help hint, then the right-hand side, give way first.
+
 ## [0.2.0] - 2026-12-15
 
 ### Added

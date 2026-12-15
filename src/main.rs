@@ -41,12 +41,14 @@ Usage:
   seamdiff [options] <rev>           <rev> ↔ working tree
   seamdiff [options] <a> <b>         <a> ↔ <b>   (also a..b; a...b uses the merge base)
   seamdiff [options] --staged        HEAD ↔ index
-  seamdiff [options] --branch        merge base with main/master ↔ working tree
+  seamdiff [options] --branch        merge base with origin/main ↔ working tree
   seamdiff --files <old> <new>       two files, no git needed
-  seamdiff open-pane [args]          herdr action: open the viewer in a plugin pane
+  seamdiff open-pane [args]          open the viewer in a herdr pane (open-pane -h)
 
 Options:
   -C <dir>            run in <dir> instead of the current directory
+  --fetch             with --branch: fetch the default branch from origin first
+                      (in the background; the local base until it is done)
   -w                  ignore whitespace
   --snapshot <file>   render one frame to .svg, .png or .txt and exit
   --size <W>x<H>      snapshot size in cells (default 200x50)
@@ -60,6 +62,7 @@ struct Opts {
     cwd: Option<PathBuf>,
     staged: bool,
     branch: bool,
+    fetch: bool,
     ignore_ws: bool,
     files: Option<(PathBuf, PathBuf)>,
     snapshot: Option<PathBuf>,
@@ -88,6 +91,7 @@ fn parse(args: Vec<String>) -> Result<Opts> {
             "-C" => o.cwd = Some(PathBuf::from(value("-C")?)),
             "--staged" | "--cached" => o.staged = true,
             "--branch" => o.branch = true,
+            "--fetch" => o.fetch = true,
             "-w" | "--ignore-whitespace" => o.ignore_ws = true,
             "--files" => {
                 let a = value("--files")?;
@@ -111,6 +115,9 @@ fn parse(args: Vec<String>) -> Result<Opts> {
             _ => o.revs.push(a),
         }
     }
+    if o.fetch && !o.branch {
+        bail!("--fetch goes with --branch");
+    }
     Ok(o)
 }
 
@@ -130,8 +137,14 @@ fn main() -> ExitCode {
             }
         };
     }
-    // Inside a herdr pane the arguments come from the action that opened it.
-    if let Ok(extra) = env::var("SEAMDIFF_ARGS") {
+    // Inside a herdr pane the arguments come from whatever opened it: a JSON
+    // list, or from older versions a line split at blanks.
+    if let Some(extra) = env::var("SEAMDIFF_ARGV")
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+    {
+        args.extend(extra);
+    } else if let Ok(extra) = env::var("SEAMDIFF_ARGS") {
         args.extend(extra.split_whitespace().map(String::from));
     }
     // A review docked over other panes puts them back however it ends.
@@ -187,7 +200,11 @@ fn run(args: Vec<String>) -> Result<()> {
     let (tx, rx) = mpsc::channel::<Msg>();
     let (jobs_tx, jobs_rx) = mpsc::channel();
     highlight::spawn(jobs_rx, tx.clone(), Msg::Highlight);
-    let mut app = App::new(repo, spec, files, o.ignore_ws, jobs_tx);
+    let mut app = App::new(repo, spec, files, o.ignore_ws, jobs_tx, tx.clone());
+    app.branch = o.branch;
+    if o.fetch {
+        app.start_fetch();
+    }
 
     if let Some(path) = &o.snapshot {
         return snapshot(&mut app, &rx, path, o.size, &o.keys);
@@ -244,6 +261,22 @@ fn dispatch(app: &mut App, msg: Msg) {
     match msg {
         Msg::Input(ev) => app.handle(ev),
         Msg::Highlight(done) => app.apply_highlight(done),
+        Msg::Fetched(result) => app.apply_fetch(result),
+    }
+}
+
+/// For snapshots: waits for a `--fetch` to finish.
+fn wait_fetch(app: &mut App, rx: &Receiver<Msg>) {
+    let deadline = Instant::now() + Duration::from_secs(70);
+    while app.fetch == app::Fetch::Running {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        match rx.recv_timeout(deadline - now) {
+            Ok(m) => dispatch(app, m),
+            Err(_) => return,
+        }
     }
 }
 
@@ -306,6 +339,7 @@ fn snapshot(
 ) -> Result<()> {
     let area = Rect::new(0, 0, w, h);
     app.start(area);
+    wait_fetch(app, rx);
     wait_highlight(app, rx);
     for k in keys {
         let ev = key_event(k).with_context(|| format!("unknown key {k}"))?;

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -21,6 +22,17 @@ pub const NO_BLOCK: u32 = u32::MAX;
 pub enum Msg {
     Input(Event),
     Highlight(highlight::Done),
+    /// A `--fetch` finished: the ref it updated, or why it could not.
+    Fetched(Result<String, String>),
+}
+
+/// Fetching the base of a `--branch` review from origin.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fetch {
+    Idle,
+    Running,
+    /// The last fetch failed: the review uses the local base.
+    Failed(String),
 }
 
 /// The loaded comparison of one file.
@@ -201,6 +213,10 @@ pub struct App {
     generation: u64,
     hl_jobs: Sender<highlight::Job>,
     dragging_scrollbar: bool,
+    /// A `--branch` review: its base can be fetched (`F`).
+    pub branch: bool,
+    pub fetch: Fetch,
+    msgs: Sender<Msg>,
 }
 
 pub fn digits(n: usize) -> u16 {
@@ -231,6 +247,7 @@ impl App {
         files: Vec<ChangedFile>,
         ignore_ws: bool,
         hl_jobs: Sender<highlight::Job>,
+        msgs: Sender<Msg>,
     ) -> App {
         let tree = Tree::build(&files);
         let mut app = App {
@@ -258,6 +275,9 @@ impl App {
             generation: 0,
             hl_jobs,
             dragging_scrollbar: false,
+            branch: false,
+            fetch: Fetch::Idle,
+            msgs,
         };
         if app.files.len() <= 1 {
             app.show_tree = false;
@@ -443,8 +463,69 @@ impl App {
 
     /// Shows `msg` in the status bar for a few seconds.
     pub fn say(&mut self, msg: impl Into<String>) {
+        self.say_for(msg, Duration::from_millis(2500));
+    }
+
+    fn say_for(&mut self, msg: impl Into<String>, how_long: Duration) {
         self.flash = Some(msg.into());
-        self.flash_until = Some(Instant::now() + Duration::from_millis(2500));
+        self.flash_until = Some(Instant::now() + how_long);
+    }
+
+    /// Fetches the base of a `--branch` review from origin in the
+    /// background; `apply_fetch` takes the answer.
+    pub fn start_fetch(&mut self) {
+        if !self.branch {
+            return self.say("F fetches the base of a --branch review");
+        }
+        if self.fetch == Fetch::Running {
+            return self.say("Already fetching");
+        }
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        self.fetch = Fetch::Running;
+        let tx = self.msgs.clone();
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Fetched(repo.fetch_base()));
+        });
+    }
+
+    /// After a fetch: the base may have moved, so the comparison is worked
+    /// out again, and reloaded if it changed.
+    pub fn apply_fetch(&mut self, result: Result<String, String>) {
+        let fetched = match result {
+            Ok(r) => {
+                self.fetch = Fetch::Idle;
+                Some(r)
+            }
+            Err(e) => {
+                self.fetch = Fetch::Failed(e);
+                None
+            }
+        };
+        let Some(repo) = &self.repo else {
+            return;
+        };
+        let moved = match repo.branch_spec() {
+            Ok(spec) => {
+                let moved = spec.list_args != self.spec.list_args;
+                self.spec = spec;
+                moved
+            }
+            Err(e) => return self.say(e.to_string()),
+        };
+        if moved && let Err(e) = self.reload() {
+            return self.say(e.to_string());
+        }
+        match (&self.fetch, fetched) {
+            (Fetch::Failed(e), _) => {
+                let msg = format!("Fetch failed, the base is local: {e}");
+                self.say_for(msg, Duration::from_secs(8));
+            }
+            (_, Some(r)) if moved => self.say(format!("Fetched {r}: new base")),
+            (_, Some(r)) => self.say(format!("Fetched {r}: the base is the same")),
+            _ => {}
+        }
     }
 
     /// Drops the status message once its time is up; true if it did.
@@ -736,6 +817,14 @@ impl App {
                     self.say(e.to_string());
                 }
                 return;
+            }
+            KeyCode::Char('F') => {
+                if self.branch
+                    && let Err(e) = self.reload()
+                {
+                    self.say(e.to_string());
+                }
+                return self.start_fetch();
             }
             KeyCode::Char(']') => return self.step_file(1, false),
             KeyCode::Char('[') => return self.step_file(-1, false),

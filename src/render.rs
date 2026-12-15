@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, FileView, Focus, NO_BLOCK, digits};
+use crate::app::{App, Fetch, FileView, Focus, NO_BLOCK, digits};
 use crate::git::FileStatus;
 use crate::highlight::HlSpan;
 use crate::model::{BlockKind, Side, Span};
@@ -197,18 +197,39 @@ fn draw_toolbar(app: &mut App, buf: &mut Buffer) {
         (None, 1) => "1 difference".to_string(),
         (None, n) => format!("{n} differences"),
     };
-    text(buf, x, y, max.saturating_sub(x), &diffs, base);
+    let x = text(buf, x, y, max.saturating_sub(x), &diffs, base);
 
-    // Right side: what is compared and the active options.
-    let mut right = format!("{}  ↔  {}", app.spec.left.label(), app.spec.right.label());
+    // Right side: what is compared and the active options. Where the
+    // toolbar is too narrow, the help hint goes first, then the right-hand
+    // version (the editor headers name both), then the base; the notes
+    // (whitespace, a fetch that failed) stay longest.
+    let left = app.spec.left.label();
+    let compared = format!("{left}  ↔  {}", app.spec.right.label());
+    let mut notes = String::new();
     if app.ignore_ws {
-        right.push_str("   ·  whitespace ignored");
+        notes.push_str("   ·  whitespace ignored");
     }
-    right.push_str("   ?  help ");
-    let w = width(&right) as u16;
-    let rx = max.saturating_sub(w);
-    if rx > x + 2 {
-        text(buf, rx, y, w, &right, dim);
+    match app.fetch {
+        Fetch::Running => notes.push_str("   ·  fetching…"),
+        Fetch::Failed(_) => notes.push_str("   ·  not fetched"),
+        Fetch::Idle => {}
+    }
+    let notes_only = notes.trim_start().to_string();
+    for right in [
+        format!("{compared}{notes}   ?  help "),
+        format!("{compared}{notes} "),
+        format!("{left}{notes} "),
+        format!("{notes_only} "),
+    ] {
+        if right.trim().is_empty() {
+            continue;
+        }
+        let w = width(&right) as u16;
+        let rx = max.saturating_sub(w);
+        if rx > x + 2 {
+            text(buf, rx, y, w, &right, dim);
+            break;
+        }
     }
 }
 
@@ -278,6 +299,7 @@ const HELP: &[(&str, &str)] = &[
     ("w", "ignore whitespace on / off"),
     ("t", "show / hide the file tree"),
     ("r", "reload the changes"),
+    ("F", "fetch the base from origin, reload (--branch)"),
     ("q  Esc", "close"),
     ("", "Mouse"),
     ("wheel", "scrolls the editor under the pointer"),

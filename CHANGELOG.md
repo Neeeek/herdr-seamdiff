@@ -6,6 +6,13 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A new or deleted file is shown alone across the whole width, as plain code,
+  instead of beside an empty editor with every line in the color of a change.
+  Its header says what it is: new, deleted, or new and not added to git yet
+  (untracked, the orange ones in the tree).
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

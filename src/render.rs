@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Fetch, FileView, Focus, NO_BLOCK, digits};
-use crate::git::FileStatus;
+use crate::git::{ChangedFile, FileStatus};
 use crate::highlight::HlSpan;
 use crate::model::{BlockKind, Side, Span};
 use crate::theme::*;
@@ -43,9 +43,14 @@ pub fn draw(app: &mut App, buf: &mut Buffer) {
     match app.view() {
         Some(v) => {
             draw_headers(app, buf);
-            draw_editor(app, buf, v, Side::Left);
-            draw_editor(app, buf, v, Side::Right);
-            draw_connector(app, buf, v);
+            match app.single() {
+                Some(side) => draw_editor(app, buf, v, side),
+                None => {
+                    draw_editor(app, buf, v, Side::Left);
+                    draw_editor(app, buf, v, Side::Right);
+                    draw_connector(app, buf, v);
+                }
+            }
             draw_scrollbar(app, buf, v);
         }
         None => {
@@ -508,6 +513,9 @@ fn draw_headers(app: &App, buf: &mut Buffer) {
         fill(buf, r, HEADER_BG);
     }
     let Some(f) = app.file() else { return };
+    if let Some(side) = app.single() {
+        return draw_single_header(app, buf, f, side);
+    }
     let focus_mark = |side: Side| app.focus == Focus::Diff && app.kb_side == side;
     for (r, side, label, path, missing) in [
         (
@@ -570,6 +578,48 @@ fn draw_headers(app: &App, buf: &mut Buffer) {
     }
 }
 
+/// The header of a file shown alone: which version it is, and that the file
+/// is new (and whether git knows it yet) or deleted, in its tree color.
+fn draw_single_header(app: &App, buf: &mut Buffer, f: &ChangedFile, side: Side) {
+    let g = app.geom;
+    let (nums, code, label) = match side {
+        Side::Left => (g.left_nums, g.left_code, app.spec.left.label()),
+        Side::Right => (g.right_nums, g.right_code, app.spec.right.label()),
+    };
+    let y = g.toolbar.y + 1;
+    let r = Rect::new(nums.x, y, nums.width + code.width + g.scrollbar.width, 1);
+    fill(buf, r, HEADER_BG);
+    if app.focus == Focus::Diff {
+        buf[(r.x, y)]
+            .set_symbol("▎")
+            .set_style(Style::new().fg(ACCENT).bg(HEADER_BG));
+    }
+    let max = r.right().saturating_sub(1);
+    let x = text(
+        buf,
+        r.x + 1,
+        y,
+        max.saturating_sub(r.x + 1),
+        &label,
+        Style::new().fg(PANEL_FG).bg(HEADER_BG),
+    ) + 2;
+    let what = match f.status {
+        FileStatus::Untracked => "new file, not added to git yet (untracked)".to_string(),
+        FileStatus::Copied => format!("new file, a copy of {}", f.old_path),
+        FileStatus::Deleted => "deleted file".to_string(),
+        _ => "new file".to_string(),
+    };
+    let what = truncate_right(&what, max.saturating_sub(x) as usize);
+    text(
+        buf,
+        x,
+        y,
+        max.saturating_sub(x),
+        &what,
+        Style::new().fg(status_color(f.status)).bg(HEADER_BG),
+    );
+}
+
 fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
     let g = app.geom;
     let (code, nums) = match side {
@@ -581,6 +631,9 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
     let hl = v.highlight(side);
     let top = app.top_of(side);
     let d = digits(lines.len().max(v.lines(side.other()).len())).max(3) as usize;
+    // A file shown alone is new or deleted throughout: plain code reads
+    // better than every line in the color of a change.
+    let plain = app.single().is_some();
 
     for row in 0..g.body_h {
         let y = code.y + row;
@@ -590,7 +643,7 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         }
         let ln = ln as usize;
         let bi = line_block[ln];
-        let (bg, inline_bg, changed, inline) = if bi == NO_BLOCK {
+        let (bg, inline_bg, changed, inline) = if bi == NO_BLOCK || plain {
             (EDITOR_BG, EDITOR_BG, false, None)
         } else {
             let b = &v.blocks[bi as usize];
@@ -636,7 +689,7 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
 
     // Where lines were added on the other side, this side marks the
     // insertion point with a thin line: an underline of the line above.
-    for b in &v.blocks {
+    for b in v.blocks.iter().filter(|_| !plain) {
         let (start, len) = match side {
             Side::Left => (b.l1, b.l2 - b.l1),
             Side::Right => (b.r1, b.r2 - b.r1),
@@ -883,7 +936,8 @@ fn draw_scrollbar(app: &App, buf: &mut Buffer, v: &FileView) {
         BlockKind::Delete => 1,
     };
     let mut ranks = vec![0; r.height as usize];
-    for b in &v.blocks {
+    // A file shown alone is one change from end to end: no marks.
+    for b in v.blocks.iter().filter(|_| app.single().is_none()) {
         let (s, e) = match side {
             Side::Left => (b.l1, b.l2),
             Side::Right => (b.r1, b.r2),

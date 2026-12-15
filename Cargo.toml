@@ -1,6 +1,6 @@
 [package]
 name = "seamdiff"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Side-by-side git diff for the terminal: a file tree and two editors joined by curved bands, no filler lines. Runs as a herdr plugin."

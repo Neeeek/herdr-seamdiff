@@ -1,6 +1,6 @@
 id = "seamdiff"
 name = "SeamDiff"
-version = "0.2.0"
+version = "0.3.0"
 min_herdr_version = "0.9.0"
 description = "Side-by-side git diff: a file tree and two editors joined by curved bands, no filler lines"
 platforms = ["linux", "macos"]

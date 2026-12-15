@@ -68,7 +68,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer) {
 // Primitives
 // ---------------------------------------------------------------------------
 
-fn fill(buf: &mut Buffer, r: Rect, bg: Color) {
+pub(crate) fn fill(buf: &mut Buffer, r: Rect, bg: Color) {
     let r = r.intersection(buf.area);
     for y in r.top()..r.bottom() {
         for x in r.left()..r.right() {
@@ -79,19 +79,19 @@ fn fill(buf: &mut Buffer, r: Rect, bg: Color) {
 }
 
 /// Writes `s` clipped to `max` columns; returns the column after it.
-fn text(buf: &mut Buffer, x: u16, y: u16, max: u16, s: &str, style: Style) -> u16 {
+pub(crate) fn text(buf: &mut Buffer, x: u16, y: u16, max: u16, s: &str, style: Style) -> u16 {
     if max == 0 || y >= buf.area.bottom() {
         return x;
     }
     buf.set_stringn(x, y, s, max as usize, style).0
 }
 
-fn width(s: &str) -> usize {
+pub(crate) fn width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
 
 /// Keeps the end of a path: `…/controllers/UserController.java`.
-fn truncate_left(s: &str, max: usize) -> String {
+pub(crate) fn truncate_left(s: &str, max: usize) -> String {
     let s = &*unicode::reveal(s);
     if width(s) <= max {
         return s.to_string();
@@ -113,7 +113,7 @@ fn truncate_left(s: &str, max: usize) -> String {
     format!("…{}", out.concat())
 }
 
-fn truncate_right(s: &str, max: usize) -> String {
+pub(crate) fn truncate_right(s: &str, max: usize) -> String {
     let s = &*unicode::reveal(s);
     if width(s) <= max {
         return s.to_string();

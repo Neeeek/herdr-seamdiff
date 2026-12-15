@@ -1,13 +1,15 @@
 id = "seamdiff"
 name = "SeamDiff"
-version = "0.1.0"
+version = "0.1.1"
 min_herdr_version = "0.9.0"
 description = "Side-by-side git diff: a file tree and two editors joined by curved bands, no filler lines"
 platforms = ["linux", "macos"]
 
-# Run on `herdr plugin install`; after `herdr plugin link`, build it yourself.
+# Run on `herdr plugin install` and `herdr plugin update`: downloads the
+# release build for this machine (checksum-verified), or builds from source
+# where there is none. After `herdr plugin link`, build it yourself.
 [[build]]
-command = ["cargo", "build", "--release", "--locked"]
+command = ["sh", "scripts/install.sh"]
 
 # The viewer itself. `open-pane` starts it in the focused pane's directory,
 # in a tab of its own (see `placement` in config.env to change that).

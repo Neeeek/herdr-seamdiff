@@ -1,9 +1,17 @@
 #!/bin/sh
-# Starts the release build of seamdiff from the plugin folder.
+# Starts seamdiff from the plugin folder: the release build that
+# scripts/install.sh downloaded (dist/), or one built from source (target/),
+# whichever is newer.
 root="${HERDR_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-bin="$root/target/release/seamdiff"
+built="$root/target/release/seamdiff"
+downloaded="$root/dist/seamdiff"
+if [ -x "$built" ] && { [ ! -x "$downloaded" ] || [ "$built" -nt "$downloaded" ]; }; then
+  bin="$built"
+else
+  bin="$downloaded"
+fi
 if [ ! -x "$bin" ]; then
-  msg="seamdiff is not built yet: run 'cargo build --release' in $root"
+  msg="seamdiff is not installed yet: run scripts/install.sh in $root"
   echo "$msg" >&2
   if [ "${1:-}" = "open-pane" ]; then
     "${HERDR_BIN_PATH:-herdr}" notification show "SeamDiff" --body "$msg" >/dev/null 2>&1

@@ -20,16 +20,6 @@ lines: each editor shows its file as it is, and the two scroll together.
   row.
 - Built to open repositories you do not trust (see [Safety](#safety)).
 
-## Requirements
-
-- [herdr](https://herdr.dev) 0.9 or newer, on Linux or macOS.
-- git.
-- Rust 1.88 or newer with cargo ([rustup](https://rustup.rs)), on the `PATH`
-  that herdr runs build commands with: the plugin is built from source on
-  install.
-- A C compiler for the bundled Oniguruma regex library: `build-essential` on
-  Debian and Ubuntu, the Xcode Command Line Tools on macOS.
-
 ## Install
 
 From the [herdr plugin marketplace](https://herdr.dev/plugins/), or directly:
@@ -38,7 +28,21 @@ From the [herdr plugin marketplace](https://herdr.dev/plugins/), or directly:
 herdr plugin install Neeeek/herdr-seamdiff
 ```
 
-From a local checkout:
+That is all it takes on Linux and macOS, x86_64 or arm64, with herdr 0.9 or
+newer: the install downloads the release build for your system and checks it
+against the release's SHA-256 checksums. Updates work the same way:
+
+```sh
+herdr plugin update seamdiff
+```
+
+### Building from source
+
+Where there is no release build (another platform, or no network), the
+install builds from source instead. That needs Rust 1.88 or newer
+([rustup](https://rustup.rs)) and a C compiler for the bundled Oniguruma regex
+library: `build-essential` on Debian and Ubuntu, the Xcode Command Line Tools
+on macOS. To build from source on purpose, or from a local checkout:
 
 ```sh
 cargo build --release
@@ -82,8 +86,8 @@ args=-w            # e.g. always ignore whitespace
 
 ## Without herdr
 
-The binary works in any terminal (`cargo install --path .` puts it on your
-`PATH`):
+The binary works in any terminal. Install it with `cargo install seamdiff`,
+or take it from a [release](https://github.com/Neeeek/herdr-seamdiff/releases):
 
 ```sh
 seamdiff                  # HEAD ↔ working tree
@@ -148,6 +152,10 @@ came from somewhere else.
 - Before reusing an open review, the plugin checks that the pane still runs
   the viewer it started (herdr reuses pane ids after a restart), so it never
   types into another pane.
+- The binary the install downloads is built by this repository's release
+  workflow and installed only if it matches the release's `SHA256SUMS`. Each
+  archive also carries a build provenance attestation, which you can check
+  with `gh attestation verify <archive> -R Neeeek/herdr-seamdiff`.
 
 ## Development
 
@@ -162,6 +170,12 @@ Pull requests run formatting, clippy and the tests on Linux and macOS, and
 check the minimum Rust version; `main` is also audited weekly against the
 RustSec advisory database. Changes are listed in [CHANGELOG.md](CHANGELOG.md),
 and security reports go through [SECURITY.md](SECURITY.md).
+
+To release: set the new version in `Cargo.toml` and `herdr-plugin.toml`, add
+its section to `CHANGELOG.md`, and push a tag `vX.Y.Z`. The release workflow
+builds static Linux binaries (musl) and macOS binaries for x86_64 and arm64,
+attests their provenance, and attaches them with `SHA256SUMS` to the GitHub
+release, which `scripts/install.sh` downloads from.
 
 ## License
 

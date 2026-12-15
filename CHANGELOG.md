@@ -6,6 +6,21 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+### Added
+
+- Release builds for Linux (static, musl) and macOS, x86_64 and arm64, with
+  SHA-256 checksums and build provenance attestations.
+
+### Changed
+
+- `herdr plugin install` and `herdr plugin update` download the release
+  build for the system and verify its checksum, so installing needs neither
+  Rust nor a C compiler. Elsewhere they still build from source.
+- Published on crates.io: `cargo install seamdiff`.
+- The README no longer compares SeamDiff with other products.
+
 ## [0.1.0] - 2026-12-15
 
 First public release.
@@ -28,5 +43,6 @@ First public release.
   characters, size limits, no `core.fsmonitor`, and a check that a reused pane
   still runs the viewer.
 
-[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Neeeek/herdr-seamdiff/releases/tag/v0.1.0

@@ -6,6 +6,8 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
 ### Added
 
 - `placement=dock`: in a tab split in two, such as a lead agent beside a grid
@@ -15,6 +17,10 @@ Notable changes to SeamDiff. The format follows
   that is not split gets a review tab as before.
 - `seamdiff.restore` action: puts back panes that a docked review moved aside,
   for a review that was killed before it could.
+
+### Changed
+
+- Releases publish the crate to crates.io too, through Trusted Publishing.
 
 ## [0.1.1] - 2026-12-15
 
@@ -53,6 +59,7 @@ First public release.
   characters, size limits, no `core.fsmonitor`, and a check that a reused pane
   still runs the viewer.
 
-[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Neeeek/herdr-seamdiff/releases/tag/v0.1.0

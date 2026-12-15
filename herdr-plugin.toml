@@ -1,0 +1,36 @@
+id = "seamdiff"
+name = "SeamDiff"
+version = "0.1.0"
+min_herdr_version = "0.9.0"
+description = "Side-by-side git diff: a file tree and two editors joined by curved bands, no filler lines"
+platforms = ["linux", "macos"]
+
+# Run on `herdr plugin install`; after `herdr plugin link`, build it yourself.
+[[build]]
+command = ["cargo", "build", "--release", "--locked"]
+
+# The viewer itself. `open-pane` starts it in the focused pane's directory,
+# in a tab of its own (see `placement` in config.env to change that).
+[[panes]]
+id = "diff"
+title = "Review changes"
+placement = "tab"
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\""]
+
+[[actions]]
+id = "open"
+title = "Review changes: HEAD ↔ working tree"
+contexts = ["workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\" open-pane"]
+
+[[actions]]
+id = "open-staged"
+title = "Review staged changes: HEAD ↔ index"
+contexts = ["workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\" open-pane --staged"]
+
+[[actions]]
+id = "open-branch"
+title = "Review the branch: merge base with main ↔ working tree"
+contexts = ["workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\" open-pane --branch"]

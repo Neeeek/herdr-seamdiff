@@ -1,0 +1,316 @@
+//! seamdiff: a side-by-side diff viewer whose two editors are joined by
+//! curved bands instead of filler lines, made to run as a herdr plugin pane.
+
+mod app;
+mod git;
+mod herdr;
+mod highlight;
+mod model;
+mod render;
+mod snapshot;
+mod theme;
+mod tree;
+mod unicode;
+
+use std::env;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
+};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+use ratatui::layout::Rect;
+
+use crate::app::{App, Msg};
+use crate::git::{ChangedFile, FileStatus, Repo, Source, Spec};
+
+const USAGE: &str = "\
+seamdiff: side-by-side diff, the two versions joined by curved bands
+
+Usage:
+  seamdiff [options]                 HEAD ↔ working tree (incl. untracked files)
+  seamdiff [options] <rev>           <rev> ↔ working tree
+  seamdiff [options] <a> <b>         <a> ↔ <b>   (also a..b; a...b uses the merge base)
+  seamdiff [options] --staged        HEAD ↔ index
+  seamdiff [options] --branch        merge base with main/master ↔ working tree
+  seamdiff --files <old> <new>       two files, no git needed
+  seamdiff open-pane [args]          herdr action: open the viewer in a plugin pane
+
+Options:
+  -C <dir>            run in <dir> instead of the current directory
+  -w                  ignore whitespace
+  --snapshot <file>   render one frame to .svg, .png or .txt and exit
+  --size <W>x<H>      snapshot size in cells (default 200x50)
+  --keys \"<k> ...\"    keys to press before the snapshot (n, N, ], [, j, k, tab, w, ...)
+  -h, --help          this text
+  -V, --version       version
+";
+
+#[derive(Default)]
+struct Opts {
+    cwd: Option<PathBuf>,
+    staged: bool,
+    branch: bool,
+    ignore_ws: bool,
+    files: Option<(PathBuf, PathBuf)>,
+    snapshot: Option<PathBuf>,
+    size: (u16, u16),
+    keys: Vec<String>,
+    revs: Vec<String>,
+}
+
+fn parse(args: Vec<String>) -> Result<Opts> {
+    let mut o = Opts {
+        size: (200, 50),
+        ..Default::default()
+    };
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| it.next().with_context(|| format!("{name} needs a value"));
+        match a.as_str() {
+            "-h" | "--help" => {
+                print!("{USAGE}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("seamdiff {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "-C" => o.cwd = Some(PathBuf::from(value("-C")?)),
+            "--staged" | "--cached" => o.staged = true,
+            "--branch" => o.branch = true,
+            "-w" | "--ignore-whitespace" => o.ignore_ws = true,
+            "--files" => {
+                let a = value("--files")?;
+                let b = value("--files")?;
+                o.files = Some((PathBuf::from(a), PathBuf::from(b)));
+            }
+            "--snapshot" => o.snapshot = Some(PathBuf::from(value("--snapshot")?)),
+            "--size" => {
+                let s = value("--size")?;
+                let (w, h) = s.split_once('x').context("--size expects WxH")?;
+                o.size = (w.parse()?, h.parse()?);
+            }
+            "--keys" => {
+                o.keys = value("--keys")?
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect()
+            }
+            "--" => o.revs.extend(it.by_ref()),
+            s if s.starts_with('-') && s.len() > 1 => bail!("unknown option {s}\n\n{USAGE}"),
+            _ => o.revs.push(a),
+        }
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "open-pane") {
+        return match herdr::open_pane(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("seamdiff: {e:#}");
+                herdr::notify(&format!("{e:#}"));
+                ExitCode::FAILURE
+            }
+        };
+    }
+    // Inside a herdr pane the arguments come from the action that opened it.
+    if let Ok(extra) = env::var("SEAMDIFF_ARGS") {
+        args.extend(extra.split_whitespace().map(String::from));
+    }
+    match run(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("seamdiff: {e:#}");
+            // A herdr pane closes with its process: keep the message readable.
+            if env::var_os("HERDR_PLUGIN_ENTRYPOINT_ID").is_some() {
+                eprint!("\nPress Enter to close.");
+                let _ = io::stderr().flush();
+                let _ = io::stdin().read_line(&mut String::new());
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Result<()> {
+    let o = parse(args)?;
+    let cwd = match (&o.cwd, env::var_os("SEAMDIFF_CWD")) {
+        (Some(c), _) => c.clone(),
+        (None, Some(c)) => PathBuf::from(c),
+        (None, None) => env::current_dir()?,
+    };
+
+    let (repo, spec, files) = if let Some((a, b)) = &o.files {
+        let spec = Spec {
+            left: Source::File(cwd.join(a)),
+            right: Source::File(cwd.join(b)),
+            list_args: vec![],
+            include_untracked: false,
+        };
+        let name = b.file_name().map_or_else(
+            || b.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let file = ChangedFile {
+            path: name.clone(),
+            old_path: name,
+            status: FileStatus::Modified,
+        };
+        (None, spec, vec![file])
+    } else {
+        let repo = Repo::discover(&cwd)?;
+        let spec = repo.spec(&o.revs, o.staged, o.branch)?;
+        let files = repo.changes(&spec)?;
+        (Some(repo), spec, files)
+    };
+
+    let (tx, rx) = mpsc::channel::<Msg>();
+    let (jobs_tx, jobs_rx) = mpsc::channel();
+    highlight::spawn(jobs_rx, tx.clone(), Msg::Highlight);
+    let mut app = App::new(repo, spec, files, o.ignore_ws, jobs_tx);
+
+    if let Some(path) = &o.snapshot {
+        return snapshot(&mut app, &rx, path, o.size, &o.keys);
+    }
+
+    let mut terminal = ratatui::try_init().context("cannot start the terminal UI")?;
+    let result = (|| -> Result<()> {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        let size = terminal.size()?;
+        app.start(Rect::new(0, 0, size.width, size.height));
+        let input = tx.clone();
+        thread::spawn(move || {
+            while let Ok(ev) = event::read() {
+                if input.send(Msg::Input(ev)).is_err() {
+                    break;
+                }
+            }
+        });
+        loop {
+            execute!(io::stdout(), BeginSynchronizedUpdate)?;
+            terminal.draw(|f| render::draw(&mut app, f.buffer_mut()))?;
+            execute!(io::stdout(), EndSynchronizedUpdate)?;
+            // Wait for input, or for the status message to run out.
+            let msg = match app.flash_until {
+                Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
+                    Ok(msg) => Some(msg),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => bail!("input channel closed"),
+                },
+                None => Some(rx.recv()?),
+            };
+            if let Some(msg) = msg {
+                dispatch(&mut app, msg);
+                // Coalesce bursts (wheel scrolling, key repeat) into one frame.
+                for msg in rx.try_iter() {
+                    dispatch(&mut app, msg);
+                }
+            }
+            app.expire_flash();
+            if app.quit {
+                return Ok(());
+            }
+        }
+    })();
+    let _ = execute!(io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+    if result.is_ok() {
+        herdr::hand_back_focus();
+    }
+    result
+}
+
+fn dispatch(app: &mut App, msg: Msg) {
+    match msg {
+        Msg::Input(ev) => app.handle(ev),
+        Msg::Highlight(done) => app.apply_highlight(done),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots
+// ---------------------------------------------------------------------------
+
+fn key_event(name: &str) -> Option<KeyEvent> {
+    let (code, mods) = match name {
+        "tab" => (KeyCode::Tab, KeyModifiers::NONE),
+        "enter" => (KeyCode::Enter, KeyModifiers::NONE),
+        "esc" => (KeyCode::Esc, KeyModifiers::NONE),
+        "up" => (KeyCode::Up, KeyModifiers::NONE),
+        "down" => (KeyCode::Down, KeyModifiers::NONE),
+        "left" => (KeyCode::Left, KeyModifiers::NONE),
+        "right" => (KeyCode::Right, KeyModifiers::NONE),
+        "pgdn" => (KeyCode::PageDown, KeyModifiers::NONE),
+        "pgup" => (KeyCode::PageUp, KeyModifiers::NONE),
+        "space" => (KeyCode::Char(' '), KeyModifiers::NONE),
+        "f7" => (KeyCode::F(7), KeyModifiers::NONE),
+        s if s.starts_with("c-") && s.len() == 3 => {
+            (KeyCode::Char(s.chars().nth(2)?), KeyModifiers::CONTROL)
+        }
+        s if s.chars().count() == 1 => {
+            let c = s.chars().next()?;
+            let m = if c.is_uppercase() {
+                KeyModifiers::SHIFT
+            } else {
+                KeyModifiers::NONE
+            };
+            (KeyCode::Char(c), m)
+        }
+        _ => return None,
+    };
+    Some(KeyEvent::new(code, mods))
+}
+
+/// Waits until the file on screen is highlighted (or a short timeout).
+fn wait_highlight(app: &mut App, rx: &Receiver<Msg>) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let ready = app.view().is_none_or(|v| v.hl_pending == 0);
+        let now = Instant::now();
+        if ready || now >= deadline {
+            return;
+        }
+        match rx.recv_timeout(deadline - now) {
+            Ok(m) => dispatch(app, m),
+            Err(_) => return,
+        }
+    }
+}
+
+fn snapshot(
+    app: &mut App,
+    rx: &Receiver<Msg>,
+    path: &PathBuf,
+    (w, h): (u16, u16),
+    keys: &[String],
+) -> Result<()> {
+    let area = Rect::new(0, 0, w, h);
+    app.start(area);
+    wait_highlight(app, rx);
+    for k in keys {
+        let ev = key_event(k).with_context(|| format!("unknown key {k}"))?;
+        app.handle(Event::Key(ev));
+        wait_highlight(app, rx);
+    }
+    let mut buf = Buffer::empty(area);
+    render::draw(app, &mut buf);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("svg");
+    match ext {
+        "png" => std::fs::write(path, snapshot::to_png(&buf))?,
+        "txt" => std::fs::write(path, snapshot::to_text(&buf))?,
+        _ => std::fs::write(path, snapshot::to_svg(&buf))?,
+    }
+    Ok(())
+}

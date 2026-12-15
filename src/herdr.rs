@@ -809,17 +809,21 @@ fn head_branch(root: &Path) -> Option<String> {
 /// PATH, `~` for the home folder, relative ones taken from `dir`. Paths
 /// elsewhere belong to other projects and are left out.
 fn listed_repos(value: &str, dir: &Path) -> Vec<PathBuf> {
-    let base = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    // Below `dir` as written, or once links are resolved on both sides
+    // (on macOS /var is a link to /private/var).
+    let base = dir.canonicalize().ok();
+    let inside = |p: &Path| {
+        p.starts_with(dir)
+            || base
+                .as_ref()
+                .is_some_and(|b| p.canonicalize().is_ok_and(|c| c.starts_with(b)))
+    };
     value
         .split(':')
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .map(|p| dir.join(expand_tilde(p)))
-        .filter(|p| {
-            p.canonicalize()
-                .unwrap_or_else(|_| p.clone())
-                .starts_with(&base)
-        })
+        .filter(|p| inside(p))
         .collect()
 }
 
@@ -1488,6 +1492,15 @@ mod tests {
             &dir,
         );
         assert_eq!(listed, [dir.join("api"), dir.join("web")]);
+
+        // The folder reached through a link, as /var is on macOS: a path
+        // written through the link counts, and so does one written without
+        // it that exists.
+        fs::create_dir_all(dir.join("web")).unwrap();
+        let alias = other.join("alias");
+        std::os::unix::fs::symlink(&dir, &alias).unwrap();
+        let listed = listed_repos(&format!("{}/web:api", dir.display()), &alias);
+        assert_eq!(listed, [dir.join("web"), alias.join("api")]);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&other);
     }

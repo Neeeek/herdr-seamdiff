@@ -1,0 +1,81 @@
+# Reruns the jobs of a CI or Release run that GitHub cancelled because no
+# runner took them ("The job was not acquired by Runner ... even after
+# multiple attempts"), which happens to macOS arm64 jobs when GitHub is
+# short of those runners. A run in which a job ran and failed is left alone,
+# for a person to look at; so is a run cancelled as a whole (a newer push).
+#
+# Up to 3 reruns per run, counted from the run's attempt number, so that no
+# chain of these runs can go past it. The run's own code is never checked
+# out here: only GitHub's API is used.
+name: Retry runner shortages
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: retry-${{ github.event.workflow_run.id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      # The first attempt and 3 reruns.
+      MAX_ATTEMPT: 4
+    steps:
+      - name: Rerun jobs that got no runner
+        run: |
+          number() {
+            case "$1" in
+              '' | *[!0-9]*) echo "::error::GitHub's answer has no $2: '$1'"; exit 1 ;;
+            esac
+          }
+          while :; do
+            read -r status conclusion attempt < <(gh api "repos/$GH_REPO/actions/runs/$RUN" \
+              --jq '"\(.status) \(.conclusion // "none") \(.run_attempt)"')
+            # Cancelled before any runner took them: no runner, no step run.
+            counts=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '
+              [.jobs[] | select(.conclusion == "cancelled"
+                and (.runner_name // "") == "" and (.steps | length) == 0)] as $starved
+              | [.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] as $failed
+              | "\($starved | length) \($failed | length)"')
+            starved=${counts% *}
+            failed=${counts#* }
+            number "$attempt" "attempt number"
+            number "$starved" "count of jobs without a runner"
+            number "$failed" "count of failed jobs"
+            if [ "$status" != completed ]; then
+              echo "Attempt $attempt is still running."
+              exit 0
+            fi
+            # Cancelled as a whole means a newer push took its place.
+            if [ "$conclusion" != failure ]; then
+              echo "Attempt $attempt ended $conclusion: nothing to rerun."
+              exit 0
+            fi
+            if [ "$starved" -eq 0 ] || [ "$failed" -gt 0 ]; then
+              echo "Attempt $attempt: $starved job(s) got no runner, $failed failed: nothing to rerun."
+              exit 0
+            fi
+            if [ "$attempt" -ge "$MAX_ATTEMPT" ]; then
+              echo "::error::Attempt $attempt: $starved job(s) still got no runner after 3 reruns; rerun by hand later."
+              exit 1
+            fi
+            echo "Attempt $attempt: $starved job(s) got no runner; rerunning them."
+            gh run rerun "$RUN" --failed
+            # Watch the new attempt once it has started, not the old one.
+            for _ in $(seq 30); do
+              sleep 10
+              next=$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '.run_attempt')
+              [ "$next" -gt "$attempt" ] && break
+            done
+            gh run watch "$RUN" --interval 60 > /dev/null || true
+          done

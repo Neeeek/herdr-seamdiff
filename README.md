@@ -20,9 +20,6 @@ lines: each editor shows its file as it is, and the two scroll together.
   row.
 - Built to open repositories you do not trust (see [Safety](#safety)).
 
-The look takes after the diff window of IntelliJ-based IDEs. SeamDiff is an
-independent project and is not affiliated with or endorsed by JetBrains.
-
 ## Requirements
 
 - [herdr](https://herdr.dev) 0.9 or newer, on Linux or macOS.

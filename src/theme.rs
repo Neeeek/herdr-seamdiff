@@ -1,6 +1,5 @@
-//! A dark color scheme in the manner of desktop IDE diff windows: calm
-//! editor colors, with blue, green and grey bands for modified, inserted and
-//! deleted lines.
+//! The dark color scheme: calm editor colors, with blue, green and grey
+//! bands for modified, inserted and deleted lines.
 
 use ratatui::style::Color;
 

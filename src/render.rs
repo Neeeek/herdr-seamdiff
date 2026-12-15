@@ -612,8 +612,8 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         );
     }
 
-    // Where lines were added on the other side, this side shows a line at
-    // the insertion point, like the IDE does: an underline of the line above.
+    // Where lines were added on the other side, this side marks the
+    // insertion point with a thin line: an underline of the line above.
     for b in &v.blocks {
         let (start, len) = match side {
             Side::Left => (b.l1, b.l2 - b.l1),

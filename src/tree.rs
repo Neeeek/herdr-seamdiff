@@ -1,5 +1,5 @@
 //! The changed-files tree. Directories that hold a single directory are
-//! joined into one row (`src/main/java`), as in the IDE.
+//! joined into one row (`src/main/java`) to keep deep paths short.
 
 use std::collections::BTreeMap;
 

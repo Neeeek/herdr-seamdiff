@@ -6,6 +6,16 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `placement=dock`: in a tab split in two, such as a lead agent beside a grid
+  of other agents, the review covers the second half and leaves the first on
+  screen. The covered panes keep running in a tab of their own and come back
+  in the same arrangement when the review closes, however it closes. A tab
+  that is not split gets a review tab as before.
+- `seamdiff.restore` action: puts back panes that a docked review moved aside,
+  for a review that was killed before it could.
+
 ## [0.1.1] - 2026-12-15
 
 ### Added

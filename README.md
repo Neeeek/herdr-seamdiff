@@ -71,18 +71,35 @@ The viewer reviews the repository of the focused pane and opens in a tab of
 its own, `Diff | <project>`, right after the tab you called it from, and
 switches to it; the tab you came from (a lead agent, say) stays untouched.
 `<project>` is the herdr workspace name when the repository is the workspace's
-own, otherwise the repository's folder name (a worktree, another checkout). Calling the same action again for the same repository switches to
-the open review and reloads it instead of opening another tab; `q` closes the
-tab and brings you back to where you were.
+own, otherwise the repository's folder name (a worktree, another checkout).
+Calling the same action again for the same repository switches to the open
+review and reloads it instead of opening another tab; `q` closes the tab and
+brings you back to where you were.
 
 Pane placement and default arguments can be set in `config.env` in the folder
 that `herdr plugin config-dir seamdiff` prints:
 
 ```sh
 tab_position=next  # where the tab goes: next (default, after the current tab), first or last
-placement=overlay  # tab (default), overlay, zoomed, split or popup
+placement=dock     # tab (default), dock, overlay, zoomed or split
 args=-w            # e.g. always ignore whitespace
 ```
+
+### Beside a lead agent
+
+On a wide screen you may keep a lead agent in the left half of a tab and
+the other agents in a grid on the right. With `placement=dock` the review
+covers that right half (the second half of the tab's top split: the right or
+bottom side) and leaves the left half on screen:
+
+- the panes of the right half move, still running, to a tab of their own,
+  `Dock`, in the same arrangement, and the review takes their place;
+- `q` moves them back, in the same arrangement and proportions;
+- in a tab that is not split, the review opens in a tab of its own as usual.
+
+The panes go back however the review ends: `q`, an error, or herdr closing
+its pane. Should a review be killed outright, the next review puts them back
+first, and so does the `seamdiff.restore` action from the command palette.
 
 ## Without herdr
 

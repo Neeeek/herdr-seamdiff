@@ -36,3 +36,11 @@ id = "open-branch"
 title = "Review the branch: merge base with main ↔ working tree"
 contexts = ["workspace"]
 command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\" open-pane --branch"]
+
+# The `dock` placement puts back the panes it moved aside when the review
+# closes; this does it by hand, or when a review was killed before it could.
+[[actions]]
+id = "restore"
+title = "Put back panes moved aside by a docked review"
+contexts = ["workspace"]
+command = ["sh", "-c", "exec \"$HERDR_PLUGIN_ROOT/bin/seamdiff\" dock-restore"]

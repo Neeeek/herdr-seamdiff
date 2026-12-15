@@ -3,8 +3,9 @@
 //!
 //! By default the viewer gets a tab of its own, "Diff | <project>", right
 //! after the tab it was called from (which stays as it was), and that tab is
-//! selected. A second call for the same repository switches to the open
-//! review and reloads it instead of opening another tab.
+//! selected. With the `dock` placement it covers the second half of a split
+//! tab instead (see `dock`). A second call for the same repository switches
+//! to the open review and reloads it instead of opening another one.
 
 use std::env;
 use std::fs;
@@ -17,6 +18,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
 
+use crate::dock;
 use crate::git::Repo;
 use crate::unicode;
 
@@ -58,8 +60,8 @@ fn call(args: &[&str]) -> Result<Value> {
 }
 
 /// Calls a socket API method directly, for what the CLI does not offer
-/// (moving a tab).
-fn api(method: &str, params: Value) -> Result<Value> {
+/// (moving a tab, exporting a layout, moving a pane between tabs).
+pub(crate) fn api(method: &str, params: Value) -> Result<Value> {
     let path = env::var_os("HERDR_SOCKET_PATH").context("HERDR_SOCKET_PATH is not set")?;
     let mut sock = UnixStream::connect(&path).context("cannot reach the herdr socket")?;
     sock.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -72,6 +74,15 @@ fn api(method: &str, params: Value) -> Result<Value> {
         bail!("herdr {method}: {err}");
     }
     Ok(answer)
+}
+
+/// Sends a socket API request without waiting for the answer.
+pub(crate) fn api_no_wait(method: &str, params: Value) -> Result<()> {
+    let path = env::var_os("HERDR_SOCKET_PATH").context("HERDR_SOCKET_PATH is not set")?;
+    let mut sock = UnixStream::connect(&path).context("cannot reach the herdr socket")?;
+    let req = json!({ "id": "seamdiff", "method": method, "params": params });
+    writeln!(sock, "{req}")?;
+    Ok(())
 }
 
 /// Where a new review tab goes in the tab row.
@@ -119,7 +130,20 @@ impl TabPosition {
 
 /// Puts a freshly opened tab where `tab_position` says (herdr appends tabs).
 fn place_tab(tab: &str, workspace: Option<&str>, origin: Option<&str>) -> Result<()> {
-    let pos = TabPosition::configured();
+    move_tab(TabPosition::configured(), tab, workspace, origin)
+}
+
+/// Puts `tab` right after `origin`.
+pub(crate) fn tab_after(tab: &str, workspace: Option<&str>, origin: &str) -> Result<()> {
+    move_tab(TabPosition::Next, tab, workspace, Some(origin))
+}
+
+fn move_tab(
+    pos: TabPosition,
+    tab: &str,
+    workspace: Option<&str>,
+    origin: Option<&str>,
+) -> Result<()> {
     let params = workspace.map_or_else(|| json!({}), |ws| json!({ "workspace_id": ws }));
     let list = api("tab.list", params)?;
     let tabs: Vec<String> = list
@@ -154,7 +178,7 @@ pub fn notify(body: &str) {
 // State: which pane reviews what, and where to go back to
 // ---------------------------------------------------------------------------
 
-fn state_dir() -> Option<PathBuf> {
+pub(crate) fn state_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(env::var_os("HERDR_PLUGIN_STATE_DIR")?);
     fs::create_dir_all(&dir).ok()?;
     Some(dir)
@@ -281,7 +305,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         .unwrap_or_default();
     all_args.extend(args.iter().cloned());
 
-    let placement = env::var("SEAMDIFF_PLACEMENT")
+    let mut placement = env::var("SEAMDIFF_PLACEMENT")
         .ok()
         .or_else(|| config("placement"))
         .filter(|p| !p.is_empty())
@@ -297,6 +321,19 @@ pub fn open_pane(args: &[String]) -> Result<()> {
                 .as_str()
                 .map(str::to_string)
         });
+
+    // Panes a review covered and could not put back (its pane was killed)
+    // go back first.
+    dock::heal();
+    // `dock` covers the second half of a split tab; a tab that is not split
+    // has nothing to cover, so the review gets a tab of its own.
+    let dock = match (placement.as_str(), &origin_tab) {
+        ("dock", Some(tab)) => dock::plan(tab),
+        _ => None,
+    };
+    if placement == "dock" && dock.is_none() {
+        placement = "tab".into();
+    }
 
     let state = state_dir();
     let key = format!("{root}\n{}\n{placement}", all_args.join(" "));
@@ -347,9 +384,23 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     }
     // Each placement takes its own kind of target: overlay and popup always
     // cover the active pane and refuse targets, a tab may name its workspace,
-    // split and zoomed need the pane they attach to.
-    push("--placement", &placement);
+    // split and zoomed need the pane they attach to. A dock review starts as
+    // a split of the side it is about to cover.
+    push(
+        "--placement",
+        if placement == "dock" {
+            "split"
+        } else {
+            &placement
+        },
+    );
     match placement.as_str() {
+        "dock" => {
+            if let Some(plan) = &dock {
+                push("--target-pane", plan.anchor());
+                push("--direction", "right");
+            }
+        }
         "tab" => {
             if let Some(ws) = pick("workspace_id") {
                 push("--workspace", &ws);
@@ -379,6 +430,15 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         .pointer("/result/plugin_pane/pane/tab_id")
         .and_then(Value::as_str);
 
+    if let (Some(plan), Some(pane), Some(terminal)) = (dock, pane, terminal) {
+        dock::cover(
+            plan,
+            pane,
+            terminal,
+            pick("workspace_id").as_deref(),
+            focused_pane.as_deref(),
+        )?;
+    }
     if placement == "tab"
         && let Some(tab) = tab
     {

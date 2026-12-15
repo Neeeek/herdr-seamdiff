@@ -1253,6 +1253,7 @@ dependencies = [
  "imara-diff",
  "ratatui",
  "serde_json",
+ "signal-hook",
  "syntect",
  "two-face",
  "unicode-segmentation",

@@ -2,6 +2,7 @@
 //! curved bands instead of filler lines, made to run as a herdr plugin pane.
 
 mod app;
+mod dock;
 mod git;
 mod herdr;
 mod highlight;
@@ -115,6 +116,10 @@ fn parse(args: Vec<String>) -> Result<Opts> {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == dock::RESTORE) {
+        dock::restore_ended();
+        return ExitCode::SUCCESS;
+    }
     if args.first().is_some_and(|a| a == "open-pane") {
         return match herdr::open_pane(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
@@ -129,10 +134,13 @@ fn main() -> ExitCode {
     if let Ok(extra) = env::var("SEAMDIFF_ARGS") {
         args.extend(extra.split_whitespace().map(String::from));
     }
+    // A review docked over other panes puts them back however it ends.
+    let dock = dock::Guard::arm();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("seamdiff: {e:#}");
+            drop(dock);
             // A herdr pane closes with its process: keep the message readable.
             if env::var_os("HERDR_PLUGIN_ENTRYPOINT_ID").is_some() {
                 eprint!("\nPress Enter to close.");

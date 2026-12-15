@@ -6,6 +6,8 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - A review called from a folder outside any git repository opens on a list of
@@ -105,7 +107,8 @@ First public release.
   characters, size limits, no `core.fsmonitor`, and a check that a reused pane
   still runs the viewer.
 
-[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.0...v0.1.1

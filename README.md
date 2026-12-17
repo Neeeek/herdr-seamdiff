@@ -19,8 +19,8 @@ lines: each editor shows its file as it is, and the two scroll together.
 - A new or deleted file has nothing to compare with: it takes the whole width,
   as plain code, and its header says whether it is new, deleted, or new and
   not added to git yet (untracked).
-- The tree colors files as JetBrains IDEs do: blue modified, green new, orange
-  new but untracked, gray and struck through deleted.
+- The tree colors files by their state: blue modified, green new, orange new
+  but untracked, gray and struck through deleted.
 - Bands are drawn with eighth-block characters, so their curves move in 1/8 of a
   row.
 - Built to open repositories you do not trust (see [Safety](#safety)).
@@ -94,7 +94,7 @@ placement=dock     # tab (default), dock, overlay, zoomed or split
 args=-w            # e.g. always ignore whitespace
 fetch=true         # branch reviews fetch origin's default branch first (below)
 scan_depth=2       # how deep the repository list looks below a folder (0: not at all)
-repos=~/work/orgmaps/back:~/work/orgmaps/front  # or name the repositories yourself
+repos=~/work/shop/api:~/work/shop/web  # or name the repositories yourself
 ```
 
 ### Choosing a repository
@@ -103,11 +103,11 @@ In a folder outside any git repository, such as a project folder that holds
 several, the review pane opens on a list instead:
 
 ```
- Review which repository? (branch)        ~/work/orgmaps  ·  found just now, r looks again
+ Review which repository? (branch)           ~/work/shop  ·  found just now, r looks again
      Repository  Branch         Agents, panes
-  1  back        feature/board  back
-  2  front       main           front
-  3  libs/maps   main
+  1  api         feature/cart   api
+  2  web         main           web
+  3  libs/ui     main
 ```
 
 `Enter` (or a digit, or a click) opens the review of that repository in the
@@ -156,7 +156,7 @@ binding. It opens the review in the workspace it was called from, as the
 actions do, and reuses an open review of the same repository and arguments.
 
 ```sh
-seamdiff open-pane --branch --agent back   # the repository herdr agent "back" works in
+seamdiff open-pane --branch --agent web    # the repository herdr agent "web" works in
 seamdiff open-pane --branch -C ~/work/api  # the repository at a path
 seamdiff open-pane --branch --fetch        # the current directory's, fetching first
 seamdiff open-pane -h                      # all of it
@@ -181,8 +181,8 @@ ln -s ~/projects/herdr-seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you 
 [[keys.command]]
 key = "f10"
 type = "shell"
-command = "seamdiff open-pane --branch --fetch --agent back"
-description = "branch review of back"
+command = "seamdiff open-pane --branch --fetch --agent web"
+description = "branch review of web"
 ```
 
 herdr runs key commands with the `PATH` it was started with; where `seamdiff`

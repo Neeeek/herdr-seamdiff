@@ -1413,7 +1413,7 @@ mod tests {
         let back = Found {
             who: vec!["back".into()],
             agent: Some("back".into()),
-            ..Found::at(PathBuf::from("/nonexistent/OrgMapsv2"))
+            ..Found::at(PathBuf::from("/nonexistent/shop"))
         };
         let tools = Found::at(PathBuf::from("/nonexistent/my tools"));
         let args = ["--branch".to_string()];
@@ -1507,7 +1507,7 @@ mod tests {
 
     #[test]
     fn picks() {
-        let json = r#"{"workspace":"w2","workspace_label":"orgmaps","workspace_cwd":"/w",
+        let json = r#"{"workspace":"w2","workspace_label":"shop","workspace_cwd":"/w",
             "placement":"dock","what":["--branch","-w"],"fetch":true}"#;
         let pick = Pick::parse(json, PathBuf::from("/w")).unwrap();
         assert_eq!(pick.workspace.as_deref(), Some("w2"));

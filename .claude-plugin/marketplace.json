@@ -1,0 +1,11 @@
+{
+  "name": "seamdiff",
+  "owner": { "name": "Nikita Ryzhov" },
+  "plugins": [
+    {
+      "name": "seamdiff",
+      "source": "./",
+      "description": "Side-by-side git diff inside Claude Code, opened with /seamdiff"
+    }
+  ]
+}

@@ -6,6 +6,17 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+### Added
+
+- SeamDiff inside Claude Code, without herdr: `/plugin install seamdiff
+  --marketplace Neeeek/herdr-seamdiff`, then `/seamdiff`. The review takes
+  the whole window; closed and called again, it opens where you left it. The
+  README lists what differs from the review in herdr.
+- `f` moves between the tree and the diff as `Tab` does, and `d` and `u`
+  scroll half a page without Ctrl.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added
@@ -139,7 +150,8 @@ First public release.
   characters, size limits, no `core.fsmonitor`, and a check that a reused pane
   still runs the viewer.
 
-[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.3.0...v0.4.0

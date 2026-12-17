@@ -3,6 +3,7 @@
 
 mod app;
 mod dock;
+mod embed;
 mod git;
 mod herdr;
 mod highlight;
@@ -142,6 +143,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args.first().is_some_and(|a| a == "embed") {
+        return match embed(args.split_off(1)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("seamdiff: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Inside a herdr pane the arguments come from whatever opened it: a JSON
     // list, or from older versions a line split at blanks.
     if let Some(extra) = env::var("SEAMDIFF_ARGV")
@@ -195,9 +205,9 @@ fn run(args: Vec<String>) -> Result<()> {
             picker.draw(&mut buf);
             return write_snapshot(&buf, path);
         }
-        let mut terminal = start_terminal()?;
+        let mut screen = Screen::Terminal(start_terminal()?);
         spawn_input(tx.clone());
-        let result = reviews_from_list(&mut terminal, &mut picker, &o, &tx, &rx);
+        let result = reviews_from_list(&mut screen, &mut picker, &o, &tx, &rx);
         stop_terminal();
         if result? == Left::Closed {
             herdr::hand_back_focus();
@@ -209,12 +219,49 @@ fn run(args: Vec<String>) -> Result<()> {
     if let Some(path) = &o.snapshot {
         return snapshot(&mut app, &rx, path, o.size, &o.keys);
     }
-    let mut terminal = start_terminal()?;
+    let mut screen = Screen::Terminal(start_terminal()?);
     spawn_input(tx.clone());
-    let result = ui(&mut terminal, &mut app, &rx);
+    let result = ui(&mut screen, &mut app, &rx);
     stop_terminal();
     result?;
     herdr::hand_back_focus();
+    Ok(())
+}
+
+/// `seamdiff embed`: the same review, or repository list, for another program
+/// to draw (see `embed.rs`).
+fn embed(args: Vec<String>) -> Result<()> {
+    let o = match parse(herdr::embed_args(args)) {
+        Ok(o) => o,
+        // Without the usage text: the host shows this in a line or two.
+        Err(e) => bail!("{}", e.to_string().lines().next().unwrap_or_default()),
+    };
+    let here = env::current_dir()?;
+    // No shell has read these arguments, so `~` is still to be expanded.
+    let cwd = match &o.cwd {
+        Some(d) => here.join(herdr::expand_tilde(&d.to_string_lossy())),
+        None => here,
+    };
+    if !cwd.is_dir() {
+        bail!("not a directory: {}", cwd.display());
+    }
+    let (tx, rx) = mpsc::channel::<Msg>();
+    if o.files.is_none() && Repo::discover(&cwd).is_err() {
+        let flags = [
+            (o.staged, "--staged"),
+            (o.branch, "--branch"),
+            (o.ignore_ws, "-w"),
+        ];
+        let what = flags.iter().filter(|f| f.0).map(|f| f.1.to_string());
+        let pick = herdr::Pick::embedded(cwd, what.collect(), o.fetch)?;
+        let mut picker = Picker::new(pick);
+        let mut screen = Screen::Embedded(embed::Screen::start(o.size, tx.clone())?);
+        reviews_from_list(&mut screen, &mut picker, &o, &tx, &rx)?;
+    } else {
+        let mut app = open(&o, &cwd, &tx)?;
+        let mut screen = Screen::Embedded(embed::Screen::start(o.size, tx.clone())?);
+        ui(&mut screen, &mut app, &rx)?;
+    }
     Ok(())
 }
 
@@ -229,19 +276,19 @@ enum Left {
 /// The repository list and the reviews opened from it, one after another,
 /// until one of them is closed.
 fn reviews_from_list(
-    terminal: &mut DefaultTerminal,
+    screen: &mut Screen,
     picker: &mut Picker,
     o: &Opts,
     tx: &Sender<Msg>,
     rx: &Receiver<Msg>,
 ) -> Result<Left> {
     loop {
-        let mut app = match choose(terminal, picker, o, tx, rx)? {
+        let mut app = match choose(screen, picker, o, tx, rx)? {
             Chosen::Review(app) => app,
             Chosen::Left(left) => return Ok(left),
         };
         app.from_list = true;
-        ui(terminal, &mut app, rx)?;
+        ui(screen, &mut app, rx)?;
         if !app.back {
             return Ok(Left::Closed);
         }
@@ -256,7 +303,7 @@ enum Chosen {
 
 /// The picker on screen until a repository is chosen and its review loads.
 fn choose(
-    terminal: &mut DefaultTerminal,
+    screen: &mut Screen,
     picker: &mut Picker,
     o: &Opts,
     tx: &Sender<Msg>,
@@ -270,12 +317,13 @@ fn choose(
             .to_string()
     };
     loop {
-        frame(terminal, |buf| picker.draw(buf))?;
+        screen.frame(|buf| picker.draw(buf))?;
         let Msg::Input(ev) = rx.recv()? else {
             continue;
         };
         let chosen = match picker.handle(ev) {
             Action::None => continue,
+            Action::Quit if screen.hide()? => continue,
             Action::Quit => return Ok(Chosen::Left(Left::Closed)),
             Action::Open(dir) => dir,
         };
@@ -291,7 +339,7 @@ fn choose(
             return Ok(Chosen::Left(Left::Elsewhere));
         }
         picker.say(format!("Opening {}…", picker.name(picker.selected())));
-        frame(terminal, |buf| picker.draw(buf))?;
+        screen.frame(|buf| picker.draw(buf))?;
         match open(o, &root, tx) {
             Ok(app) => {
                 picker.pick.become_review(&root);
@@ -365,19 +413,51 @@ fn spawn_input(tx: Sender<Msg>) {
     });
 }
 
-fn frame(terminal: &mut DefaultTerminal, draw: impl FnOnce(&mut Buffer)) -> Result<()> {
-    execute!(io::stdout(), BeginSynchronizedUpdate)?;
-    terminal.draw(|f| draw(f.buffer_mut()))?;
-    execute!(io::stdout(), EndSynchronizedUpdate)?;
-    Ok(())
+/// Where the viewer draws.
+enum Screen {
+    Terminal(DefaultTerminal),
+    Embedded(embed::Screen),
+}
+
+impl Screen {
+    fn size(&self) -> Result<(u16, u16)> {
+        Ok(match self {
+            Screen::Terminal(t) => {
+                let size = t.size()?;
+                (size.width, size.height)
+            }
+            Screen::Embedded(s) => s.size(),
+        })
+    }
+
+    /// Closed by the person: true where the review stays, out of sight, for
+    /// the host to show again as it was left.
+    fn hide(&mut self) -> Result<bool> {
+        match self {
+            Screen::Terminal(_) => Ok(false),
+            Screen::Embedded(s) => s.hide().map(|()| true),
+        }
+    }
+
+    fn frame(&mut self, draw: impl FnOnce(&mut Buffer)) -> Result<()> {
+        match self {
+            Screen::Terminal(t) => {
+                execute!(io::stdout(), BeginSynchronizedUpdate)?;
+                t.draw(|f| draw(f.buffer_mut()))?;
+                execute!(io::stdout(), EndSynchronizedUpdate)?;
+                Ok(())
+            }
+            Screen::Embedded(s) => s.frame(draw),
+        }
+    }
 }
 
 /// The review on screen until it is closed, or left for the repository list.
-fn ui(terminal: &mut DefaultTerminal, app: &mut App, rx: &Receiver<Msg>) -> Result<()> {
-    let size = terminal.size()?;
-    app.start(Rect::new(0, 0, size.width, size.height));
+fn ui(screen: &mut Screen, app: &mut App, rx: &Receiver<Msg>) -> Result<()> {
+    let (w, h) = screen.size()?;
+    app.start(Rect::new(0, 0, w, h));
     loop {
-        frame(terminal, |buf| render::draw(app, buf))?;
+        screen.frame(|buf| render::draw(app, buf))?;
         // Wait for input, or for the status message to run out.
         let msg = match app.flash_until {
             Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
@@ -398,6 +478,9 @@ fn ui(terminal: &mut DefaultTerminal, app: &mut App, rx: &Receiver<Msg>) -> Resu
             }
         }
         app.expire_flash();
+        if app.quit && screen.hide()? {
+            app.quit = false;
+        }
         if app.quit || app.back {
             return Ok(());
         }
@@ -508,4 +591,19 @@ fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
         _ => std::fs::write(path, snapshot::to_svg(buf))?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Claude Code and herdr read the version from files of their own, and
+    /// the install downloads the release that Cargo.toml names.
+    #[test]
+    fn one_version_everywhere() {
+        let version = env!("CARGO_PKG_VERSION");
+        let herdr = include_str!("../herdr-plugin.toml");
+        assert!(herdr.contains(&format!("\nversion = \"{version}\"\n")));
+        let claude: serde_json::Value =
+            serde_json::from_str(include_str!("../.claude-plugin/plugin.json")).unwrap();
+        assert_eq!(claude["version"], version);
+    }
 }

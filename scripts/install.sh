@@ -1,6 +1,7 @@
 #!/bin/sh
 # Puts the seamdiff binary in place; `herdr plugin install` and
-# `herdr plugin update` run this.
+# `herdr plugin update` run this, and so does the first /seamdiff in Claude
+# Code after an install or an update.
 #
 # It downloads the release build for this machine and for the version in
 # Cargo.toml, and installs it only if it matches the release's SHA256SUMS.
@@ -106,7 +107,7 @@ build() {
     [ -z "$cargo" ] && [ -x "$HOME/.cargo/bin/cargo" ] && cargo="$HOME/.cargo/bin/cargo"
     if [ -z "$cargo" ]; then
         say "cannot build from source either: cargo is not installed."
-        say "Install Rust (https://rustup.rs) and a C compiler, then run: herdr plugin update seamdiff"
+        say "Install Rust (https://rustup.rs) and a C compiler, then try again (in herdr: herdr plugin update seamdiff)"
         return 1
     fi
     say "building from source with $cargo"

@@ -245,6 +245,10 @@ seamdiff -w               # ignore whitespace
 | `?`                        | all keys                                |
 | `q` `Esc`                  | close                                   |
 
+Letter keys also work with a Russian, Ukrainian or Belarusian layout on: the
+key counts, not the letter it types, so `n` is the same key as `т`. (`,` opens
+the list of keys too: it is what the `?` key types in the Russian PC layout.)
+
 The mouse wheel scrolls the editor under the pointer (with Shift, sideways);
 clicking selects files in the tree; the scrollbar on the right shows where the
 changes are and can be dragged.

@@ -98,7 +98,7 @@ impl Picker {
     pub fn handle(&mut self, ev: Event) -> Action {
         let sel = self.sel as isize;
         let page = self.list.height.max(1) as isize;
-        match ev {
+        match crate::keys::to_latin(ev) {
             Event::Key(k) if k.kind != KeyEventKind::Release => match k.code {
                 KeyCode::Char('q') | KeyCode::Esc => return Action::Quit,
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {

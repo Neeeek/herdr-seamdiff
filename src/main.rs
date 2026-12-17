@@ -6,6 +6,7 @@ mod dock;
 mod git;
 mod herdr;
 mod highlight;
+mod keys;
 mod model;
 mod picker;
 mod render;

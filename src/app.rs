@@ -782,7 +782,7 @@ impl App {
     // ------------------------------------------------------------------
 
     pub fn handle(&mut self, ev: Event) {
-        match ev {
+        match crate::keys::to_latin(ev) {
             Event::Key(k) if k.kind != KeyEventKind::Release => self.key(k),
             Event::Mouse(m) => self.mouse(m),
             Event::Resize(w, h) => self.set_area(Rect::new(0, 0, w, h)),

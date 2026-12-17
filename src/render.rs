@@ -241,6 +241,9 @@ fn draw_toolbar(app: &mut App, buf: &mut Buffer) {
 /// Key hints on the right of the status bar; `?` lists every key.
 const HINTS: &str =
     "n/N next/prev change   ]/[ next/prev file   w whitespace   t tree   ? all keys   q quit ";
+/// The same for a review opened from the repository list.
+const HINTS_FROM_LIST: &str = "n/N next/prev change   ]/[ next/prev file   w whitespace   t tree   \
+     b repositories   ? all keys   q quit ";
 
 fn draw_status(app: &App, buf: &mut Buffer) {
     let a = app.geom.area;
@@ -264,7 +267,12 @@ fn draw_status(app: &App, buf: &mut Buffer) {
 
     // Right: the hints, unless the screen is too narrow for them, or a
     // message needs the room for the moment it is shown.
-    let hw = width(HINTS) as u16;
+    let hints_text = if app.from_list {
+        HINTS_FROM_LIST
+    } else {
+        HINTS
+    };
+    let hw = width(hints_text) as u16;
     let room = r.width.saturating_sub(hw + 2);
     let hints = r.width > hw + 30 && (app.flash.is_none() || width(&left) as u16 <= room);
     let mut left_max = max;
@@ -274,7 +282,7 @@ fn draw_status(app: &App, buf: &mut Buffer) {
             r.right() - hw,
             r.y,
             hw,
-            HINTS,
+            hints_text,
             Style::new().fg(PANEL_DIM).bg(PANEL_BG),
         );
         left_max = room;
@@ -305,6 +313,7 @@ const HELP: &[(&str, &str)] = &[
     ("t", "show / hide the file tree"),
     ("r", "reload the changes"),
     ("F", "fetch the base from origin, reload (--branch)"),
+    ("b  Backspace", "back to the repository list it came from"),
     ("q  Esc", "close"),
     ("", "Mouse"),
     ("wheel", "scrolls the editor under the pointer"),

@@ -13,6 +13,9 @@ Notable changes to SeamDiff. The format follows
   so `т` is `n` and `х` `ъ` are `[` `]`. This goes for the repository list
   too. `,` opens the help as `?` does, being on the same key in the Russian
   PC layout.
+- `b` or `Backspace` goes back from a review to the repository list it was
+  opened from, with that repository still chosen, so that reviewing the next
+  one takes no closing and reopening.
 
 ### Changed
 

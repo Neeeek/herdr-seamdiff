@@ -50,18 +50,32 @@ impl Picker {
     /// Looks for the repositories again: the folders below are searched
     /// anew, or config.env is read again.
     fn refresh(&mut self) {
+        self.look(true);
+        self.msg = Some(match self.items.len() {
+            1 => "1 repository".to_string(),
+            n => format!("{n} repositories"),
+        });
+    }
+
+    /// Fills the list, keeping the chosen repository; `again` searches the
+    /// folders anew instead of taking the last search.
+    fn look(&mut self, again: bool) {
         let chosen = self.items.get(self.sel).map(|f| f.root.clone());
         let (items, around) =
-            herdr::find_repos(&self.pick.dir, self.pick.workspace.as_deref(), true);
+            herdr::find_repos(&self.pick.dir, self.pick.workspace.as_deref(), again);
         self.items = items;
         self.around = around;
         self.sel = chosen
             .and_then(|c| self.items.iter().position(|f| f.root == c))
             .unwrap_or(0);
-        self.msg = Some(match self.items.len() {
-            1 => "1 repository".to_string(),
-            n => format!("{n} repositories"),
-        });
+    }
+
+    /// Back from the review opened here: the pane is the list again, with
+    /// that repository still chosen and the branches as they are now.
+    pub fn come_back(&mut self) {
+        self.pick.become_list();
+        self.look(false);
+        self.msg = None;
     }
 
     pub fn say(&mut self, msg: impl Into<String>) {

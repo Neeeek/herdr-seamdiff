@@ -377,6 +377,14 @@ fn review_key(root: &str, what: &[String], placement: &str) -> String {
     format!("{root}\n{}\n{placement}", what.join(" "))
 }
 
+/// The key of the repository list opened on the folder `dir`.
+fn pick_key(dir: &str, what: &[String], placement: &str) -> String {
+    format!("pick\n{}", review_key(dir, what, placement))
+}
+
+/// What the tab of a repository list is called in place of a project.
+const PICKER_NAME: &str = "choose a repository";
+
 fn tab_label(project: &str, args: &[String]) -> String {
     let what = describe(args);
     // The name comes from a folder or a workspace: nothing but plain text
@@ -1043,6 +1051,26 @@ impl Pick {
     /// This pane is now the review of `root`: `open-pane` finds it there,
     /// and its tab says so.
     pub fn become_review(&self, root: &Path) {
+        let project = project_name(
+            root,
+            self.workspace_label.as_deref(),
+            self.workspace_cwd.as_deref(),
+        );
+        self.become_pane(
+            review_key(&root.display().to_string(), &self.what, &self.placement),
+            &project,
+        );
+    }
+
+    /// This pane is the list again: `open-pane` no longer takes it for the
+    /// review it was.
+    pub fn become_list(&self) {
+        let dir = self.dir.display().to_string();
+        self.become_pane(pick_key(&dir, &self.what, &self.placement), PICKER_NAME);
+    }
+
+    /// Records this pane under `key`, and only there, and names its tab.
+    fn become_pane(&self, key: String, project: &str) {
         let Ok(pane) = env::var("HERDR_PANE_ID") else {
             return;
         };
@@ -1057,7 +1085,6 @@ impl Pick {
             let mut reviews = load_reviews(&dir);
             reviews.retain(|_, v| v.get("pane").and_then(Value::as_str) != Some(pane.as_str()));
             if let Some(terminal) = get("terminal_id") {
-                let key = review_key(&root.display().to_string(), &self.what, &self.placement);
                 reviews.insert(key, json!({ "pane": pane, "terminal": terminal }));
             }
             save_reviews(&dir, &reviews);
@@ -1065,12 +1092,7 @@ impl Pick {
         if self.placement == "tab"
             && let Some(tab) = get("tab_id")
         {
-            let project = project_name(
-                root,
-                self.workspace_label.as_deref(),
-                self.workspace_cwd.as_deref(),
-            );
-            let _ = call(&["tab", "rename", &tab, &tab_label(&project, &self.what)]);
+            let _ = call(&["tab", "rename", &tab, &tab_label(project, &self.what)]);
         }
     }
 }
@@ -1185,7 +1207,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
 
     let state = state_dir();
     let key = match picking {
-        true => format!("pick\n{}", review_key(&root, &what, &placement)),
+        true => pick_key(&root, &what, &placement),
         false => review_key(&root, &what, &placement),
     };
 
@@ -1315,7 +1337,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
             origin.workspace_cwd.as_deref(),
         );
         let project = if picking {
-            "choose a repository".to_string()
+            PICKER_NAME.to_string()
         } else {
             project
         };

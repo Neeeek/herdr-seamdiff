@@ -21,9 +21,11 @@ pub const NO_BLOCK: u32 = u32::MAX;
 
 pub enum Msg {
     Input(Event),
-    Highlight(highlight::Done),
+    /// Work done in the background, for the review with this id: one left for
+    /// the repository list may still have had some under way.
+    Highlight(u64, highlight::Done),
     /// A `--fetch` finished: the ref it updated, or why it could not.
-    Fetched(Result<String, String>),
+    Fetched(u64, Result<String, String>),
 }
 
 /// Fetching the base of a `--branch` review from origin.
@@ -223,6 +225,12 @@ pub struct App {
     pub flash: Option<String>,
     pub flash_until: Option<Instant>,
     pub quit: bool,
+    /// Opened from the repository list, which `b` goes back to.
+    pub from_list: bool,
+    /// Left for the repository list.
+    pub back: bool,
+    /// Tells this review from others opened before it in the same pane.
+    pub id: u64,
     pub geom: Geometry,
     generation: u64,
     hl_jobs: Sender<highlight::Job>,
@@ -256,6 +264,7 @@ fn human_size(n: u64) -> String {
 
 impl App {
     pub fn new(
+        id: u64,
         repo: Option<Repo>,
         spec: Spec,
         files: Vec<ChangedFile>,
@@ -285,6 +294,9 @@ impl App {
             flash: None,
             flash_until: None,
             quit: false,
+            from_list: false,
+            back: false,
+            id,
             geom: Geometry::default(),
             generation: 0,
             hl_jobs,
@@ -512,8 +524,9 @@ impl App {
         };
         self.fetch = Fetch::Running;
         let tx = self.msgs.clone();
+        let id = self.id;
         thread::spawn(move || {
-            let _ = tx.send(Msg::Fetched(repo.fetch_base()));
+            let _ = tx.send(Msg::Fetched(id, repo.fetch_base()));
         });
     }
 
@@ -824,6 +837,15 @@ impl App {
                 self.help = true;
                 return;
             }
+            // Ctrl+B scrolls a page up.
+            KeyCode::Char('b') | KeyCode::Backspace if !ctrl => {
+                if self.from_list {
+                    self.back = true;
+                } else {
+                    self.say("This review was not opened from a repository list");
+                }
+                return;
+            }
             KeyCode::Tab | KeyCode::BackTab => {
                 self.focus = if self.focus == Focus::Tree || !self.tree_width_visible() {
                     Focus::Diff
@@ -1070,5 +1092,32 @@ mod tests {
         let g = Geometry::compute(area, true, 5, Some(Side::Right));
         assert_eq!(g.right_nums.x, g.tree.right() + 1);
         assert_eq!(g.right_code.right(), g.scrollbar.x);
+    }
+
+    #[test]
+    fn back_to_the_list() {
+        let press = |from_list, code, mods| {
+            let (jobs, _) = std::sync::mpsc::channel();
+            let (msgs, _) = std::sync::mpsc::channel();
+            let spec = Spec {
+                left: Source::File("a".into()),
+                right: Source::File("b".into()),
+                list_args: Vec::new(),
+                include_untracked: false,
+            };
+            let mut app = App::new(0, None, spec, Vec::new(), false, jobs, msgs);
+            app.from_list = from_list;
+            app.handle(Event::Key(KeyEvent::new(code, mods)));
+            assert!(!app.quit);
+            (app.back, app.flash.is_some())
+        };
+        // `и` is the key of `b` with a Russian layout on.
+        for code in [KeyCode::Char('b'), KeyCode::Char('и'), KeyCode::Backspace] {
+            assert_eq!(press(true, code, KeyModifiers::NONE), (true, false));
+            assert_eq!(press(false, code, KeyModifiers::NONE), (false, true));
+        }
+        // Ctrl+B scrolls a page up.
+        let ctrl_b = press(true, KeyCode::Char('b'), KeyModifiers::CONTROL);
+        assert_eq!(ctrl_b, (false, false));
     }
 }

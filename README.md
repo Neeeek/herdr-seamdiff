@@ -115,7 +115,9 @@ several, the review pane opens on a list instead:
 `Enter` (or a digit, or a click) opens the review of that repository in the
 same pane, which then behaves as if it had been opened on it: calling the
 action again from there reuses it, and a repository whose review is open
-already takes you to that review instead. `q` closes the list.
+already takes you to that review instead. `b` or `Backspace` goes back from the
+review to the list, to take another repository. `q` closes the list, or the
+review opened from it.
 
 The list holds the repositories the workspace's panes and agents work in, and
 then either:
@@ -242,6 +244,7 @@ seamdiff -w               # ignore whitespace
 | `t`                        | show / hide the file tree               |
 | `r`                        | reload the changes                      |
 | `F`                        | fetch the base from origin, reload      |
+| `b` `Backspace`            | back to the repository list it came from |
 | `?`                        | all keys                                |
 | `q` `Esc`                  | close                                   |
 

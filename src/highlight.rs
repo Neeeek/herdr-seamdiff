@@ -168,7 +168,11 @@ fn highlight(ss: &SyntaxSet, theme: &Theme, path: &str, lines: &[String]) -> Opt
 
 /// Starts the highlighting thread. Newer jobs run first, so the file on
 /// screen is colored before the ones queued earlier.
-pub fn spawn<M: Send + 'static>(jobs: Receiver<Job>, done: Sender<M>, wrap: fn(Done) -> M) {
+pub fn spawn<M: Send + 'static>(
+    jobs: Receiver<Job>,
+    done: Sender<M>,
+    wrap: impl Fn(Done) -> M + Send + 'static,
+) {
     thread::Builder::new()
         .name("highlight".into())
         .spawn(move || {

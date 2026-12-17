@@ -11,7 +11,8 @@ Notable changes to SeamDiff. The format follows
 - A new or deleted file, shown alone, is no longer plain on the editor's
   background: its lines have a light green tint when it is new and a light
   red one when it is deleted. Its header starts with a `NEW FILE` or
-  `DELETED FILE` label in the tree's color (red for deleted), then the path,
+  `DELETED FILE` label in the tree's color (red for deleted), which reads
+  `NEW FILE (untracked)` for a file git does not know yet, then the path,
   and ends with the only version the file is in (`only in Working tree`),
   which is why it is shown alone.
 

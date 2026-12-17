@@ -588,15 +588,12 @@ fn single_tint(side: Side) -> Color {
 }
 
 /// What the header of a file shown alone says: its label, the label's
-/// color (the tree's, but red when deleted) and a note on where it came from.
+/// color (the tree's, but red when deleted) and a note on where a copy came
+/// from.
 fn single_label(f: &ChangedFile) -> (&'static str, Color, Option<String>) {
     match f.status {
         FileStatus::Deleted => ("DELETED FILE", LABEL_DELETED, None),
-        FileStatus::Untracked => (
-            "NEW FILE",
-            STATUS_UNTRACKED,
-            Some("not added to git yet (untracked)".to_string()),
-        ),
+        FileStatus::Untracked => ("NEW FILE (untracked)", STATUS_UNTRACKED, None),
         FileStatus::Copied => (
             "NEW FILE",
             STATUS_ADDED,
@@ -607,9 +604,10 @@ fn single_label(f: &ChangedFile) -> (&'static str, Color, Option<String>) {
 }
 
 /// The header of a file shown alone: a label that says it is new or
-/// deleted, its path, a note for an untracked or copied file and, on the
-/// right, the only version it is in, which is why it is alone. The label
-/// always shows; then the path, the note and the version, as room allows.
+/// deleted (and whether git knows a new one yet), its path, a note for a
+/// copied file and, on the right, the only version it is in, which is why it
+/// is alone. The label always shows; then the path, the note and the version,
+/// as room allows.
 fn draw_single_header(app: &App, buf: &mut Buffer, f: &ChangedFile, side: Side) {
     let g = app.geom;
     let (nums, code, version, path) = match side {

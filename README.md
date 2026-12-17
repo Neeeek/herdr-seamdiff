@@ -4,12 +4,33 @@
 [![Security audit](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml/badge.svg)](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A side-by-side diff viewer for [herdr](https://herdr.dev) and
-[Claude Code](#in-claude-code), made for reviewing what your agents changed: a tree of changed files and two editors, joined by
-curved bands that show which lines became which. Neither side gets filler
-lines: each editor shows its file as it is, and the two scroll together.
+A side-by-side diff viewer for the terminal, made for reviewing what your
+agents changed: a tree of changed files and two editors, joined by curved bands
+that show which lines became which. Neither side gets filler lines: each editor
+shows its file as it is, and the two scroll together. It runs in
+[herdr](#in-herdr), inside [Claude Code](#in-claude-code) and in
+[any terminal](#in-any-terminal).
 
 ![SeamDiff: a file tree on the left, the old and the new version of a file side by side, with curved bands between changed blocks](docs/screenshot.svg)
+
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+  - [Building from source](#building-from-source)
+- [In herdr](#in-herdr)
+  - [Choosing a repository](#choosing-a-repository)
+  - [Branch reviews](#branch-reviews)
+  - [Another repository, from scripts and keys](#another-repository-from-scripts-and-keys)
+  - [Beside a lead agent](#beside-a-lead-agent)
+- [In Claude Code](#in-claude-code)
+- [In any terminal](#in-any-terminal)
+- [Keys](#keys)
+- [Safety](#safety)
+- [Development](#development)
+- [License](#license)
+
+## Features
 
 - Line blocks come from a histogram diff (imara-diff, the algorithm git uses).
   Changed words inside a modified block get a brighter background.
@@ -25,36 +46,42 @@ lines: each editor shows its file as it is, and the two scroll together.
   but untracked, gray and struck through deleted.
 - Bands are drawn with eighth-block characters, so their curves move in 1/8 of a
   row.
+- In herdr and Claude Code, a folder that holds several repositories opens on a
+  [list of them](#choosing-a-repository), and a review goes back to it.
+- [Keys](#keys) work with a Cyrillic keyboard layout on too.
 - Built to open repositories you do not trust (see [Safety](#safety)).
 
 ## Install
 
-From the [herdr plugin marketplace](https://herdr.dev/plugins/), or directly:
+| Where | Install | Open |
+| --- | --- | --- |
+| [herdr](#in-herdr) | `herdr plugin install Neeeek/seamdiff` | a key you bind |
+| [Claude Code](#in-claude-code) | `/plugin install seamdiff --marketplace Neeeek/seamdiff` | `/seamdiff` |
+| [any terminal](#in-any-terminal) | `cargo install seamdiff`, or a [release](https://github.com/Neeeek/seamdiff/releases) | `seamdiff` |
 
-```sh
-herdr plugin install Neeeek/seamdiff
-```
-
-That is all it takes on Linux and macOS, x86_64 or arm64, with herdr 0.9 or
-newer: the install downloads the release build for your system and checks it
-against the release's SHA-256 checksums. Updates work the same way:
-
-```sh
-herdr plugin update seamdiff
-```
+It runs on Linux and macOS, x86_64 or arm64. herdr and Claude Code download the
+release build for your system and check it against the release's SHA-256
+checksums; they need no Rust.
 
 ### Building from source
 
-Where there is no release build (another platform, or no network), the
-install builds from source instead. That needs Rust 1.88 or newer
+Where there is no release build (another platform, or no network), herdr and
+Claude Code build from source instead. That needs Rust 1.88 or newer
 ([rustup](https://rustup.rs)) and a C compiler for the bundled Oniguruma regex
 library: `build-essential` on Debian and Ubuntu, the Xcode Command Line Tools
-on macOS. To build from source on purpose, or from a local checkout:
+on macOS. To run a local checkout:
 
 ```sh
 cargo build --release
-herdr plugin link "$PWD"
+herdr plugin link "$PWD"   # in herdr
+claude --plugin-dir "$PWD" # in Claude Code, for one session
 ```
+
+## In herdr
+
+Install it from the [herdr plugin marketplace](https://herdr.dev/plugins/) or
+with the command above; it needs herdr 0.9 or newer. `herdr plugin update
+seamdiff` brings a new version.
 
 Bind the action to a key in `~/.config/herdr/config.toml`:
 
@@ -65,6 +92,8 @@ type = "plugin_action"
 command = "seamdiff.open"
 description = "review changes"
 ```
+
+If herdr is running, `herdr server reload-config` makes it read the key.
 
 Actions:
 
@@ -101,38 +130,34 @@ repos=~/work/shop/api:~/work/shop/web  # or name the repositories yourself
 
 ### Choosing a repository
 
-In a folder outside any git repository, such as a project folder that holds
-several, the review pane opens on a list instead:
+In a folder that is not in a git repository but holds several, the review opens
+on a list of them:
 
-```
- Review which repository? (branch)           ~/work/shop  ·  found just now, r looks again
-     Repository  Branch         Agents, panes
-  1  api         feature/cart   api
-  2  web         main           web
-  3  libs/ui     main
-```
+![The list of repositories in ~/work/shop: api, libs/ui and web, each with its branch](docs/repositories.svg)
 
-`Enter` (or a digit, or a click) opens the review of that repository in the
-same pane, which then behaves as if it had been opened on it: calling the
-action again from there reuses it, and a repository whose review is open
-already takes you to that review instead. `b` or `Backspace` goes back from the
-review to the list, to take another repository. `q` closes the list, or the
-review opened from it.
+| Keys                        | Action                                       |
+| --------------------------- | -------------------------------------------- |
+| `Enter`, a digit or a click | review that repository, in the same pane     |
+| `b` `Backspace`             | in the review: back to the list              |
+| `r`                         | look for repositories again                  |
+| `q` `Esc`                   | close the list, or the review opened from it |
 
-The list holds the repositories the workspace's panes and agents work in, and
-then either:
+In herdr, the list starts with the repositories the workspace's panes and agents
+work in, and says who works where. If a review of the one you choose is open
+already, you go to that review. The status bar shows the command that opens the
+chosen repository from a [script](#another-repository-from-scripts-and-keys).
 
-- those of `repos=` in `config.env` that lie in this folder, when there are
-  any: paths separated by `:` as in `PATH`, `~` for the home folder, relative
-  ones taken from the folder. One list can serve every project, since each
-  folder shows only its own;
-- or else those found up to `scan_depth` folders below (2 by default; hidden
-  folders, `node_modules`, `target`, `vendor`, `dist` and `build` are skipped,
-  and repositories are not searched inside). The search is remembered for the
-  folder, so the list opens at once the next time; `r` searches again.
+The rest comes from the folder itself: the repositories up to two folders below
+it. Hidden folders, `node_modules`, `target`, `vendor`, `dist` and `build` are
+skipped, and repositories are not searched inside. The search is remembered, so
+the list opens at once the next time.
 
-The status bar shows the command that opens the selected repository from a
-script.
+Two settings in [`config.env`](#in-herdr) change that:
+
+- `scan_depth` is how many folders deep to look;
+- `repos` names the repositories instead: paths separated by `:`, with `~` for
+  the home folder. Each folder lists only those inside it, so one setting can
+  serve every project.
 
 ### Branch reviews
 
@@ -212,8 +237,8 @@ first, and so does the `seamdiff.restore` action from the command palette.
 
 ## In Claude Code
 
-SeamDiff also opens inside a Claude Code session in the terminal, on Linux and
-macOS, with or without herdr. At the prompt:
+SeamDiff also opens inside a Claude Code session in the terminal, with or
+without herdr. At the prompt:
 
 ```
 /plugin install seamdiff --marketplace Neeeek/seamdiff
@@ -227,13 +252,17 @@ Then `/seamdiff` reviews the repository Claude was started in, or opens the
 /seamdiff --staged           HEAD ↔ index
 /seamdiff --branch           merge base with origin/main ↔ working tree
 /seamdiff ~/work/shop/api    another folder (in quotes if it has spaces)
+/seamdiff -h                 all of it: --fetch and -w work here too
 ```
 
 The first call after an install or an update downloads the release build and
 checks it as the herdr install does. `q` or `Esc` closes the review, and the
-same command opens it again where you left it, with the changes reloaded. With
-herdr installed, `args`, `fetch`, `repos` and `scan_depth` in `config.env`
+same command opens it again where you left it, with the changes reloaded. It
+keeps one review at a time, until the session ends. With herdr installed,
+`args`, `fetch`, `repos` and `scan_depth` in its [`config.env`](#in-herdr)
 count here too.
+
+To update, run `claude plugin update seamdiff@seamdiff` in a shell.
 
 It is the same viewer, drawn by Claude Code, so a few things differ from herdr:
 
@@ -249,12 +278,16 @@ It is the same viewer, drawn by Claude Code, so a few things differ from herdr:
 - When Claude asks you something, the review gives up the whole window; a click
   on it brings it back.
 
-Written for and tested with Claude Code 2.1.351.
+The command is for the terminal only: Claude's desktop app does not have it. In
+the app's own terminal pane, run `seamdiff` [by itself](#in-any-terminal).
 
-## Without herdr
+Written for and tested with Claude Code 2.1.351, on macOS.
 
-The binary works in any terminal. Install it with `cargo install seamdiff`,
-or take it from a [release](https://github.com/Neeeek/seamdiff/releases):
+## In any terminal
+
+`cargo install seamdiff` builds it (with [Rust and a C
+compiler](#building-from-source)); a
+[release](https://github.com/Neeeek/seamdiff/releases) has it built.
 
 ```sh
 seamdiff                  # HEAD ↔ working tree
@@ -265,6 +298,8 @@ seamdiff main             # main ↔ working tree
 seamdiff HEAD~3 HEAD      # two revisions (also a..b, a...b)
 seamdiff --files a.txt b.txt
 seamdiff -w               # ignore whitespace
+seamdiff -C ~/work/api    # the repository at a path
+seamdiff -h               # all of it
 ```
 
 ## Keys
@@ -277,7 +312,7 @@ seamdiff -w               # ignore whitespace
 | `j` `k` `↑` `↓`            | scroll a line                           |
 | `Space` `PgDn` `PgUp`      | scroll a page                           |
 | `d` `u` `Ctrl+D` `Ctrl+U`  | half a page                             |
-| `g` `G`                    | top / bottom                            |
+| `g` `G` `Home` `End`       | top / bottom                            |
 | `h` `l` `←` `→` `0`        | scroll sideways                         |
 | `s`                        | keyboard drives the other editor        |
 | `f` `Tab`                  | move between the tree and the diff      |
@@ -286,8 +321,11 @@ seamdiff -w               # ignore whitespace
 | `r`                        | reload the changes                      |
 | `F`                        | fetch the base from origin, reload      |
 | `b` `Backspace`            | back to the repository list it came from |
-| `?`                        | all keys                                |
+| `?` `F1`                   | all keys                                |
 | `q` `Esc`                  | close                                   |
+
+In the tree, `j` and `k` choose a file, which opens at once, `h` and `l` (or
+`Space`) close and open a folder, and `Enter` goes to the diff.
 
 Letter keys also work with a Russian, Ukrainian or Belarusian layout on: the
 key counts, not the letter it types, so `n` is the same key as `т`. (`,` opens
@@ -301,6 +339,8 @@ With whitespace ignored (`w`, or `-w` on the command line), lines that differ
 only in spaces, tabs or indentation count as equal, like `git diff -w`: a
 re-indented block or trailing spaces stop showing up as changes, so the real
 edits in reformatted code stand out. The toolbar says when it is on.
+
+Inside Claude Code a few keys are [different](#in-claude-code).
 
 ## Safety
 
@@ -370,12 +410,14 @@ RustSec advisory database. Changes are listed in [CHANGELOG.md](CHANGELOG.md),
 and security reports go through [SECURITY.md](SECURITY.md).
 
 To release: set the new version in `Cargo.toml`, `herdr-plugin.toml` and
-`.claude-plugin/plugin.json` (a test compares them), add
-its section to `CHANGELOG.md`, and push a tag `vX.Y.Z`. The release workflow
-builds static Linux binaries (musl) and macOS binaries for x86_64 and arm64,
-attests their provenance, and attaches them with `SHA256SUMS` to the GitHub
-release, which `scripts/install.sh` downloads from; then it publishes the
-crate to crates.io through Trusted Publishing, with no stored token.
+`.claude-plugin/plugin.json` (a test compares them), add its section to
+`CHANGELOG.md`, and push a tag `vX.Y.Z` right after the merge: until the
+release is out, new installs find nothing to download and build from source.
+The release workflow builds static Linux binaries (musl) and macOS binaries for
+x86_64 and arm64, attests their provenance, and attaches them with `SHA256SUMS`
+to the GitHub release, which `scripts/install.sh` downloads from; then it
+publishes the crate to crates.io through Trusted Publishing, with no stored
+token.
 
 ## License
 

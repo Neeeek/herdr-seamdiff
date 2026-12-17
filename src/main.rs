@@ -19,6 +19,7 @@ use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -196,38 +197,61 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         let mut terminal = start_terminal()?;
         spawn_input(tx.clone());
-        return match choose(&mut terminal, &mut picker, &o, &tx, &rx) {
-            Ok(Chosen::Review(app)) => ui(terminal, *app, &rx),
-            Ok(Chosen::Closed) => {
-                stop_terminal();
-                herdr::hand_back_focus();
-                Ok(())
-            }
-            // Gone to the review of that repository, open elsewhere.
-            Ok(Chosen::Elsewhere) => {
-                stop_terminal();
-                Ok(())
-            }
-            Err(e) => {
-                stop_terminal();
-                Err(e)
-            }
-        };
+        let result = reviews_from_list(&mut terminal, &mut picker, &o, &tx, &rx);
+        stop_terminal();
+        if result? == Left::Closed {
+            herdr::hand_back_focus();
+        }
+        return Ok(());
     }
 
     let mut app = open(&o, &cwd, &tx)?;
     if let Some(path) = &o.snapshot {
         return snapshot(&mut app, &rx, path, o.size, &o.keys);
     }
-    let terminal = start_terminal()?;
+    let mut terminal = start_terminal()?;
     spawn_input(tx.clone());
-    ui(terminal, app, &rx)
+    let result = ui(&mut terminal, &mut app, &rx);
+    stop_terminal();
+    result?;
+    herdr::hand_back_focus();
+    Ok(())
+}
+
+/// How the repository list, or a review opened from it, was left.
+#[derive(PartialEq)]
+enum Left {
+    Closed,
+    /// For the review of the chosen repository, open in another pane.
+    Elsewhere,
+}
+
+/// The repository list and the reviews opened from it, one after another,
+/// until one of them is closed.
+fn reviews_from_list(
+    terminal: &mut DefaultTerminal,
+    picker: &mut Picker,
+    o: &Opts,
+    tx: &Sender<Msg>,
+    rx: &Receiver<Msg>,
+) -> Result<Left> {
+    loop {
+        let mut app = match choose(terminal, picker, o, tx, rx)? {
+            Chosen::Review(app) => app,
+            Chosen::Left(left) => return Ok(left),
+        };
+        app.from_list = true;
+        ui(terminal, &mut app, rx)?;
+        if !app.back {
+            return Ok(Left::Closed);
+        }
+        picker.come_back();
+    }
 }
 
 enum Chosen {
     Review(Box<App>),
-    Closed,
-    Elsewhere,
+    Left(Left),
 }
 
 /// The picker on screen until a repository is chosen and its review loads.
@@ -252,7 +276,7 @@ fn choose(
         };
         let chosen = match picker.handle(ev) {
             Action::None => continue,
-            Action::Quit => return Ok(Chosen::Closed),
+            Action::Quit => return Ok(Chosen::Left(Left::Closed)),
             Action::Open(dir) => dir,
         };
         // The repository's top folder, as open-pane names reviews.
@@ -264,7 +288,7 @@ fn choose(
             }
         };
         if picker.pick.go_to_open_review(&root) {
-            return Ok(Chosen::Elsewhere);
+            return Ok(Chosen::Left(Left::Elsewhere));
         }
         picker.say(format!("Opening {}…", picker.name(picker.selected())));
         frame(terminal, |buf| picker.draw(buf))?;
@@ -305,8 +329,10 @@ fn open(o: &Opts, cwd: &Path, tx: &Sender<Msg>) -> Result<App> {
     };
 
     let (jobs_tx, jobs_rx) = mpsc::channel();
-    highlight::spawn(jobs_rx, tx.clone(), Msg::Highlight);
-    let mut app = App::new(repo, spec, files, o.ignore_ws, jobs_tx, tx.clone());
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    highlight::spawn(jobs_rx, tx.clone(), move |d| Msg::Highlight(id, d));
+    let mut app = App::new(id, repo, spec, files, o.ignore_ws, jobs_tx, tx.clone());
     app.branch = o.branch;
     if o.fetch {
         app.start_fetch();
@@ -346,47 +372,45 @@ fn frame(terminal: &mut DefaultTerminal, draw: impl FnOnce(&mut Buffer)) -> Resu
     Ok(())
 }
 
-/// The review on screen until it quits.
-fn ui(mut terminal: DefaultTerminal, mut app: App, rx: &Receiver<Msg>) -> Result<()> {
-    let result = (|| -> Result<()> {
-        let size = terminal.size()?;
-        app.start(Rect::new(0, 0, size.width, size.height));
-        loop {
-            frame(&mut terminal, |buf| render::draw(&mut app, buf))?;
-            // Wait for input, or for the status message to run out.
-            let msg = match app.flash_until {
-                Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
-                    Ok(msg) => Some(msg),
-                    Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => bail!("input channel closed"),
-                },
-                None => Some(rx.recv()?),
-            };
-            if let Some(msg) = msg {
-                dispatch(&mut app, msg);
-                // Coalesce bursts (wheel scrolling, key repeat) into one frame.
-                for msg in rx.try_iter() {
-                    dispatch(&mut app, msg);
-                }
-            }
-            app.expire_flash();
-            if app.quit {
-                return Ok(());
+/// The review on screen until it is closed, or left for the repository list.
+fn ui(terminal: &mut DefaultTerminal, app: &mut App, rx: &Receiver<Msg>) -> Result<()> {
+    let size = terminal.size()?;
+    app.start(Rect::new(0, 0, size.width, size.height));
+    loop {
+        frame(terminal, |buf| render::draw(app, buf))?;
+        // Wait for input, or for the status message to run out.
+        let msg = match app.flash_until {
+            Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) {
+                Ok(msg) => Some(msg),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => bail!("input channel closed"),
+            },
+            None => Some(rx.recv()?),
+        };
+        if let Some(msg) = msg {
+            dispatch(app, msg);
+            // Coalesce bursts (wheel scrolling, key repeat) into one
+            // frame; what comes after leaving is for the list.
+            while !(app.quit || app.back)
+                && let Ok(msg) = rx.try_recv()
+            {
+                dispatch(app, msg);
             }
         }
-    })();
-    stop_terminal();
-    if result.is_ok() {
-        herdr::hand_back_focus();
+        app.expire_flash();
+        if app.quit || app.back {
+            return Ok(());
+        }
     }
-    result
 }
 
 fn dispatch(app: &mut App, msg: Msg) {
     match msg {
         Msg::Input(ev) => app.handle(ev),
-        Msg::Highlight(done) => app.apply_highlight(done),
-        Msg::Fetched(result) => app.apply_fetch(result),
+        Msg::Highlight(id, done) if id == app.id => app.apply_highlight(done),
+        Msg::Fetched(id, result) if id == app.id => app.apply_fetch(result),
+        // For a review left since.
+        Msg::Highlight(..) | Msg::Fetched(..) => {}
     }
 }
 

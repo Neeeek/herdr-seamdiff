@@ -6,6 +6,14 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keys work with a Cyrillic keyboard layout on (Russian, Ukrainian,
+  Belarusian): a letter counts as the one on the same key of a US keyboard,
+  so `т` is `n` and `х` `ъ` are `[` `]`. This goes for the repository list
+  too. `,` opens the help as `?` does, being on the same key in the Russian
+  PC layout.
+
 ### Changed
 
 - A new or deleted file, shown alone, is no longer plain on the editor's

@@ -8,7 +8,7 @@ protects against, are listed under [Safety](README.md#safety) in the README.
 
 Please report privately through GitHub: on the repository's **Security** tab,
 choose **Report a vulnerability**
-(<https://github.com/Neeeek/herdr-seamdiff/security/advisories/new>).
+(<https://github.com/Neeeek/seamdiff/security/advisories/new>).
 Do not open a public issue for it.
 
 A useful report says what an attacker controls (file contents, file names,

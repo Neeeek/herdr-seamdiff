@@ -11,11 +11,16 @@ Notable changes to SeamDiff. The format follows
 ### Added
 
 - SeamDiff inside Claude Code, without herdr: `/plugin install seamdiff
-  --marketplace Neeeek/herdr-seamdiff`, then `/seamdiff`. The review takes
+  --marketplace Neeeek/seamdiff`, then `/seamdiff`. The review takes
   the whole window; closed and called again, it opens where you left it. The
   README lists what differs from the review in herdr.
 - `f` moves between the tree and the diff as `Tab` does, and `d` and `u`
   scroll half a page without Ctrl.
+
+### Changed
+
+- The repository is now `Neeeek/seamdiff` (it was `Neeeek/herdr-seamdiff`).
+  GitHub redirects the old address.
 
 ## [0.5.0] - 2026-12-17
 
@@ -150,12 +155,12 @@ First public release.
   characters, size limits, no `core.fsmonitor`, and a check that a reused pane
   still runs the viewer.
 
-[Unreleased]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.6.0...HEAD
-[0.6.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.4.1...v0.5.0
-[0.4.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/Neeeek/herdr-seamdiff/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/Neeeek/herdr-seamdiff/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Neeeek/seamdiff/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Neeeek/seamdiff/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/Neeeek/seamdiff/compare/v0.4.1...v0.5.0
+[0.4.1]: https://github.com/Neeeek/seamdiff/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/Neeeek/seamdiff/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/Neeeek/seamdiff/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/Neeeek/seamdiff/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/Neeeek/seamdiff/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/Neeeek/seamdiff/releases/tag/v0.1.0

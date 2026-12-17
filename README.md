@@ -1,7 +1,7 @@
 # SeamDiff
 
-[![CI](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/ci.yml)
-[![Security audit](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/audit.yml/badge.svg)](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/audit.yml)
+[![CI](https://github.com/Neeeek/seamdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/Neeeek/seamdiff/actions/workflows/ci.yml)
+[![Security audit](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml/badge.svg)](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A side-by-side diff viewer for [herdr](https://herdr.dev) and
@@ -32,7 +32,7 @@ lines: each editor shows its file as it is, and the two scroll together.
 From the [herdr plugin marketplace](https://herdr.dev/plugins/), or directly:
 
 ```sh
-herdr plugin install Neeeek/herdr-seamdiff
+herdr plugin install Neeeek/seamdiff
 ```
 
 That is all it takes on Linux and macOS, x86_64 or arm64, with herdr 0.9 or
@@ -178,7 +178,7 @@ The plugin folder's `bin/seamdiff` is the command to run. Put it on your
 (the pane still runs the plugin's own build):
 
 ```sh
-ln -s ~/projects/herdr-seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
+ln -s ~/projects/seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
 ```
 
 ```toml
@@ -216,7 +216,7 @@ SeamDiff also opens inside a Claude Code session in the terminal, on Linux and
 macOS, with or without herdr. At the prompt:
 
 ```
-/plugin install seamdiff --marketplace Neeeek/herdr-seamdiff
+/plugin install seamdiff --marketplace Neeeek/seamdiff
 ```
 
 Then `/seamdiff` reviews the repository Claude was started in, or opens the
@@ -254,7 +254,7 @@ Written for and tested with Claude Code 2.1.351.
 ## Without herdr
 
 The binary works in any terminal. Install it with `cargo install seamdiff`,
-or take it from a [release](https://github.com/Neeeek/herdr-seamdiff/releases):
+or take it from a [release](https://github.com/Neeeek/seamdiff/releases):
 
 ```sh
 seamdiff                  # HEAD ↔ working tree
@@ -339,7 +339,8 @@ came from somewhere else.
 - The binary the install downloads (in Claude Code, the first `/seamdiff`) is
   built by this repository's release workflow and installed only if it matches
   the release's `SHA256SUMS`. Each archive also carries a build provenance
-  attestation, which you can check with `gh attestation verify <archive> -R Neeeek/herdr-seamdiff`.
+  attestation, which you can check with
+  `gh attestation verify <archive> -R Neeeek/seamdiff`.
 
 ## Development
 

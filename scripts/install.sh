@@ -16,7 +16,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-repo="Neeeek/herdr-seamdiff"
+repo="Neeeek/seamdiff"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 base="${SEAMDIFF_RELEASE_BASE:-https://github.com/$repo/releases/download}"
 # Only https, unless a test points the download somewhere else.

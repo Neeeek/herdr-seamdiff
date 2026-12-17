@@ -45,6 +45,13 @@ pub const STATUS_DELETED: Color = rgb(0x868a91);
 pub const STATUS_UNTRACKED: Color = rgb(0xd18a6a);
 pub const STATUS_CONFLICT: Color = rgb(0xe5c07b);
 
+/// A new or deleted file, shown alone: a light green or red tint behind
+/// its lines, lighter than a changed line's, and a label in its header.
+pub const NEW_FILE_BG: Color = rgb(0x232d26);
+pub const DELETED_FILE_BG: Color = rgb(0x2c2325);
+pub const LABEL_FG: Color = rgb(0x1e1f22);
+pub const LABEL_DELETED: Color = rgb(0xdb5c5c);
+
 /// Invisible characters in code, shown as a name on an amber patch.
 pub const INVISIBLE_FG: Color = rgb(0x1e1f22);
 pub const INVISIBLE_BG: Color = rgb(0xe5a54b);

@@ -17,8 +17,9 @@ lines: each editor shows its file as it is, and the two scroll together.
 - Scrolling stays in step: the editor you scroll leads, and the other one keeps
   the matching line a third of the way down the screen.
 - A new or deleted file has nothing to compare with: it takes the whole width,
-  as plain code, and its header says whether it is new, deleted, or new and
-  not added to git yet (untracked).
+  as plain code on a light green (new) or red (deleted) background. Its header
+  puts a `NEW FILE` or `DELETED FILE` label before its path, says when git
+  does not know the file yet (untracked), and names the only version it is in.
 - The tree colors files by their state: blue modified, green new, orange new
   but untracked, gray and struck through deleted.
 - Bands are drawn with eighth-block characters, so their curves move in 1/8 of a

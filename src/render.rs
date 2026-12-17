@@ -578,13 +578,43 @@ fn draw_headers(app: &App, buf: &mut Buffer) {
     }
 }
 
-/// The header of a file shown alone: which version it is, and that the file
-/// is new (and whether git knows it yet) or deleted, in its tree color.
+/// The tint behind the lines of a file shown alone: green when it is new,
+/// red when it is deleted.
+fn single_tint(side: Side) -> Color {
+    match side {
+        Side::Left => DELETED_FILE_BG,
+        Side::Right => NEW_FILE_BG,
+    }
+}
+
+/// What the header of a file shown alone says: its label, the label's
+/// color (the tree's, but red when deleted) and a note on where it came from.
+fn single_label(f: &ChangedFile) -> (&'static str, Color, Option<String>) {
+    match f.status {
+        FileStatus::Deleted => ("DELETED FILE", LABEL_DELETED, None),
+        FileStatus::Untracked => (
+            "NEW FILE",
+            STATUS_UNTRACKED,
+            Some("not added to git yet (untracked)".to_string()),
+        ),
+        FileStatus::Copied => (
+            "NEW FILE",
+            STATUS_ADDED,
+            Some(format!("a copy of {}", f.old_path)),
+        ),
+        _ => ("NEW FILE", STATUS_ADDED, None),
+    }
+}
+
+/// The header of a file shown alone: a label that says it is new or
+/// deleted, its path, a note for an untracked or copied file and, on the
+/// right, the only version it is in, which is why it is alone. The label
+/// always shows; then the path, the note and the version, as room allows.
 fn draw_single_header(app: &App, buf: &mut Buffer, f: &ChangedFile, side: Side) {
     let g = app.geom;
-    let (nums, code, label) = match side {
-        Side::Left => (g.left_nums, g.left_code, app.spec.left.label()),
-        Side::Right => (g.right_nums, g.right_code, app.spec.right.label()),
+    let (nums, code, version, path) = match side {
+        Side::Left => (g.left_nums, g.left_code, app.spec.left.label(), &f.old_path),
+        Side::Right => (g.right_nums, g.right_code, app.spec.right.label(), &f.path),
     };
     let y = g.toolbar.y + 1;
     let r = Rect::new(nums.x, y, nums.width + code.width + g.scrollbar.width, 1);
@@ -595,29 +625,44 @@ fn draw_single_header(app: &App, buf: &mut Buffer, f: &ChangedFile, side: Side) 
             .set_style(Style::new().fg(ACCENT).bg(HEADER_BG));
     }
     let max = r.right().saturating_sub(1);
+    let (label, color, note) = single_label(f);
     let x = text(
         buf,
         r.x + 1,
         y,
         max.saturating_sub(r.x + 1),
-        &label,
-        Style::new().fg(PANEL_FG).bg(HEADER_BG),
+        &format!(" {label} "),
+        Style::new()
+            .fg(LABEL_FG)
+            .bg(color)
+            .add_modifier(Modifier::BOLD),
     ) + 2;
-    let what = match f.status {
-        FileStatus::Untracked => "new file, not added to git yet (untracked)".to_string(),
-        FileStatus::Copied => format!("new file, a copy of {}", f.old_path),
-        FileStatus::Deleted => "deleted file".to_string(),
-        _ => "new file".to_string(),
-    };
-    let what = truncate_right(&what, max.saturating_sub(x) as usize);
-    text(
+
+    let room = max.saturating_sub(x) as usize;
+    let note = note.map(|n| format!("  ·  {}", unicode::reveal(&n)));
+    let only = format!("only in {version}");
+    let pw = width(&unicode::reveal(path));
+    let nw = note.as_deref().map_or(0, width);
+    let show_note = pw + nw <= room;
+    let used = pw + if show_note { nw } else { 0 };
+    let show_only = used + 3 + width(&only) <= room;
+
+    let x = text(
         buf,
         x,
         y,
         max.saturating_sub(x),
-        &what,
-        Style::new().fg(status_color(f.status)).bg(HEADER_BG),
+        &truncate_left(path, room),
+        Style::new().fg(PANEL_FG).bg(HEADER_BG),
     );
+    let dim = Style::new().fg(HEADER_FG).bg(HEADER_BG);
+    if let Some(n) = note.filter(|_| show_note) {
+        text(buf, x, y, max.saturating_sub(x), &n, dim);
+    }
+    if show_only {
+        let w = width(&only) as u16;
+        text(buf, max - w, y, w, &only, dim);
+    }
 }
 
 fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
@@ -631,9 +676,10 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
     let hl = v.highlight(side);
     let top = app.top_of(side);
     let d = digits(lines.len().max(v.lines(side.other()).len())).max(3) as usize;
-    // A file shown alone is new or deleted throughout: plain code reads
-    // better than every line in the color of a change.
-    let plain = app.single().is_some();
+    // A file shown alone is new or deleted throughout: plain code on a light
+    // tint reads better than every line in the color of a change, and the
+    // tint still says which it is.
+    let tint = app.single().map(single_tint);
 
     for row in 0..g.body_h {
         let y = code.y + row;
@@ -643,7 +689,9 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         }
         let ln = ln as usize;
         let bi = line_block[ln];
-        let (bg, inline_bg, changed, inline) = if bi == NO_BLOCK || plain {
+        let (bg, inline_bg, changed, inline) = if let Some(t) = tint {
+            (t, t, false, None)
+        } else if bi == NO_BLOCK {
             (EDITOR_BG, EDITOR_BG, false, None)
         } else {
             let b = &v.blocks[bi as usize];
@@ -689,7 +737,7 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
 
     // Where lines were added on the other side, this side marks the
     // insertion point with a thin line: an underline of the line above.
-    for b in v.blocks.iter().filter(|_| !plain) {
+    for b in v.blocks.iter().filter(|_| tint.is_none()) {
         let (start, len) = match side {
             Side::Left => (b.l1, b.l2 - b.l1),
             Side::Right => (b.r1, b.r2 - b.r1),

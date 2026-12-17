@@ -13,6 +13,25 @@ shows its file as it is, and the two scroll together. It runs in
 
 ![SeamDiff: a file tree on the left, the old and the new version of a file side by side, with curved bands between changed blocks](docs/screenshot.svg)
 
+## Contents
+
+- [Features](#features)
+- [Install](#install)
+  - [Building from source](#building-from-source)
+- [In herdr](#in-herdr)
+  - [Choosing a repository](#choosing-a-repository)
+  - [Branch reviews](#branch-reviews)
+  - [Another repository, from scripts and keys](#another-repository-from-scripts-and-keys)
+  - [Beside a lead agent](#beside-a-lead-agent)
+- [In Claude Code](#in-claude-code)
+- [In any terminal](#in-any-terminal)
+- [Keys](#keys)
+- [Safety](#safety)
+- [Development](#development)
+- [License](#license)
+
+## Features
+
 - Line blocks come from a histogram diff (imara-diff, the algorithm git uses).
   Changed words inside a modified block get a brighter background.
 - Syntax highlighting comes from syntect with bat's syntaxes, in a dark scheme.

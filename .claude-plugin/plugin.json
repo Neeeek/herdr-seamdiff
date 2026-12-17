@@ -1,0 +1,10 @@
+{
+  "name": "seamdiff",
+  "version": "0.6.0",
+  "description": "Side-by-side git diff inside Claude Code: a file tree and two editors joined by curved bands. Opens with /seamdiff.",
+  "author": { "name": "Nikita Ryzhov" },
+  "homepage": "https://github.com/Neeeek/seamdiff",
+  "repository": "https://github.com/Neeeek/seamdiff",
+  "license": "MIT",
+  "keywords": ["diff", "git", "code-review"]
+}

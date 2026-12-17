@@ -1,11 +1,11 @@
 # SeamDiff
 
-[![CI](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/ci.yml)
-[![Security audit](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/audit.yml/badge.svg)](https://github.com/Neeeek/herdr-seamdiff/actions/workflows/audit.yml)
+[![CI](https://github.com/Neeeek/seamdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/Neeeek/seamdiff/actions/workflows/ci.yml)
+[![Security audit](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml/badge.svg)](https://github.com/Neeeek/seamdiff/actions/workflows/audit.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A side-by-side diff viewer for [herdr](https://herdr.dev), made for reviewing
-what your agents changed: a tree of changed files and two editors, joined by
+A side-by-side diff viewer for [herdr](https://herdr.dev) and
+[Claude Code](#in-claude-code), made for reviewing what your agents changed: a tree of changed files and two editors, joined by
 curved bands that show which lines became which. Neither side gets filler
 lines: each editor shows its file as it is, and the two scroll together.
 
@@ -32,7 +32,7 @@ lines: each editor shows its file as it is, and the two scroll together.
 From the [herdr plugin marketplace](https://herdr.dev/plugins/), or directly:
 
 ```sh
-herdr plugin install Neeeek/herdr-seamdiff
+herdr plugin install Neeeek/seamdiff
 ```
 
 That is all it takes on Linux and macOS, x86_64 or arm64, with herdr 0.9 or
@@ -178,7 +178,7 @@ The plugin folder's `bin/seamdiff` is the command to run. Put it on your
 (the pane still runs the plugin's own build):
 
 ```sh
-ln -s ~/projects/herdr-seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
+ln -s ~/projects/seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
 ```
 
 ```toml
@@ -210,10 +210,51 @@ The panes go back however the review ends: `q`, an error, or herdr closing
 its pane. Should a review be killed outright, the next review puts them back
 first, and so does the `seamdiff.restore` action from the command palette.
 
+## In Claude Code
+
+SeamDiff also opens inside a Claude Code session in the terminal, on Linux and
+macOS, with or without herdr. At the prompt:
+
+```
+/plugin install seamdiff --marketplace Neeeek/seamdiff
+```
+
+Then `/seamdiff` reviews the repository Claude was started in, or opens the
+[list](#choosing-a-repository) when there is none:
+
+```
+/seamdiff                    HEAD ↔ working tree
+/seamdiff --staged           HEAD ↔ index
+/seamdiff --branch           merge base with origin/main ↔ working tree
+/seamdiff ~/work/shop/api    another folder (in quotes if it has spaces)
+```
+
+The first call after an install or an update downloads the release build and
+checks it as the herdr install does. `q` or `Esc` closes the review, and the
+same command opens it again where you left it, with the changes reloaded. With
+herdr installed, `args`, `fetch`, `repos` and `scan_depth` in `config.env`
+count here too.
+
+It is the same viewer, drawn by Claude Code, so a few things differ from herdr:
+
+- Claude Code keeps some keys to itself: `f` stands in for `Tab`, `d` and `u`
+  for `Ctrl+D` and `Ctrl+U`, and `Esc` closes the review even when the list of
+  keys is open (`?` closes only that). The wheel does not scroll sideways;
+  `h` and `l` do.
+- There is no bold, underline or strikethrough: the line that marks an
+  insertion point has gaps where there is code, and deleted files in the tree
+  are gray only.
+- Emoji, CJK and other wide characters show as `?`, and so do some rare
+  characters of other scripts.
+- When Claude asks you something, the review gives up the whole window; a click
+  on it brings it back.
+
+Written for and tested with Claude Code 2.1.351.
+
 ## Without herdr
 
 The binary works in any terminal. Install it with `cargo install seamdiff`,
-or take it from a [release](https://github.com/Neeeek/herdr-seamdiff/releases):
+or take it from a [release](https://github.com/Neeeek/seamdiff/releases):
 
 ```sh
 seamdiff                  # HEAD ↔ working tree
@@ -235,11 +276,11 @@ seamdiff -w               # ignore whitespace
 | `]` `[` `Alt+→` `Alt+←`    | next / previous file                    |
 | `j` `k` `↑` `↓`            | scroll a line                           |
 | `Space` `PgDn` `PgUp`      | scroll a page                           |
-| `Ctrl+D` `Ctrl+U`          | half a page                             |
+| `d` `u` `Ctrl+D` `Ctrl+U`  | half a page                             |
 | `g` `G`                    | top / bottom                            |
 | `h` `l` `←` `→` `0`        | scroll sideways                         |
 | `s`                        | keyboard drives the other editor        |
-| `Tab`                      | move between the tree and the diff      |
+| `f` `Tab`                  | move between the tree and the diff      |
 | `w`                        | ignore whitespace on / off (below)      |
 | `t`                        | show / hide the file tree               |
 | `r`                        | reload the changes                      |
@@ -295,10 +336,11 @@ came from somewhere else.
 - Before reusing an open review, the plugin checks that the pane still runs
   the viewer it started (herdr reuses pane ids after a restart), so it never
   types into another pane.
-- The binary the install downloads is built by this repository's release
-  workflow and installed only if it matches the release's `SHA256SUMS`. Each
-  archive also carries a build provenance attestation, which you can check
-  with `gh attestation verify <archive> -R Neeeek/herdr-seamdiff`.
+- The binary the install downloads (in Claude Code, the first `/seamdiff`) is
+  built by this repository's release workflow and installed only if it matches
+  the release's `SHA256SUMS`. Each archive also carries a build provenance
+  attestation, which you can check with
+  `gh attestation verify <archive> -R Neeeek/seamdiff`.
 
 ## Development
 
@@ -309,6 +351,17 @@ cargo run -- -C ../some-repo
 cargo run -- -C ../some-repo --snapshot frame.svg --size 200x50 --keys "n n"
 ```
 
+The Claude Code part is in `hooks/`: it starts `seamdiff embed`, which draws
+into a pipe, shows its frames and passes keys and clicks on (the protocol is
+described in `src/embed.rs`). Run it from a checkout, which uses your own
+build:
+
+```sh
+cargo build --release
+claude --plugin-dir .
+claude plugin validate .
+```
+
 Pull requests run formatting, clippy and the tests on Linux and macOS, and
 check the minimum Rust version; a merge to `main` runs them again on Linux.
 Jobs that GitHub finds no runner for (macOS runners run short at times) are
@@ -316,7 +369,8 @@ rerun automatically, up to 3 times. `main` is also audited weekly against the
 RustSec advisory database. Changes are listed in [CHANGELOG.md](CHANGELOG.md),
 and security reports go through [SECURITY.md](SECURITY.md).
 
-To release: set the new version in `Cargo.toml` and `herdr-plugin.toml`, add
+To release: set the new version in `Cargo.toml`, `herdr-plugin.toml` and
+`.claude-plugin/plugin.json` (a test compares them), add
 its section to `CHANGELOG.md`, and push a tag `vX.Y.Z`. The release workflow
 builds static Linux binaries (musl) and macOS binaries for x86_64 and arm64,
 attests their provenance, and attaches them with `SHA256SUMS` to the GitHub

@@ -846,7 +846,7 @@ impl App {
                 }
                 return;
             }
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('f') if !ctrl => {
                 self.focus = if self.focus == Focus::Tree || !self.tree_width_visible() {
                     Focus::Diff
                 } else {
@@ -915,8 +915,9 @@ impl App {
         match k.code {
             KeyCode::Char('j') | KeyCode::Down => self.scroll(side, 1),
             KeyCode::Char('k') | KeyCode::Up => self.scroll(side, -1),
-            KeyCode::Char('d') if ctrl => self.scroll(side, self.page() / 2),
-            KeyCode::Char('u') if ctrl => self.scroll(side, -self.page() / 2),
+            // With Ctrl or without: some hosts keep Ctrl+D to themselves.
+            KeyCode::Char('d') => self.scroll(side, self.page() / 2),
+            KeyCode::Char('u') => self.scroll(side, -self.page() / 2),
             KeyCode::Char('f') if ctrl => self.scroll(side, self.page()),
             KeyCode::Char('b') if ctrl => self.scroll(side, -self.page()),
             KeyCode::PageDown | KeyCode::Char(' ') => self.scroll(side, self.page()),

@@ -582,7 +582,7 @@ fn agent_dir(name: &str, workspace: Option<&str>) -> Result<PathBuf> {
         .with_context(|| format!("herdr does not say where agent {name} works"))
 }
 
-fn expand_tilde(p: &str) -> PathBuf {
+pub(crate) fn expand_tilde(p: &str) -> PathBuf {
     match (p.strip_prefix("~/"), home()) {
         (Some(rest), Some(h)) => h.join(rest),
         _ if p == "~" => home().unwrap_or_else(|| PathBuf::from(p)),
@@ -983,6 +983,9 @@ pub(crate) struct Pick {
     placement: String,
     pub what: Vec<String>,
     pub fetch: bool,
+    /// Drawn by another program: no herdr pane is this list, even if the
+    /// environment names one (the pane that program runs in).
+    embedded: bool,
 }
 
 impl Pick {
@@ -1007,6 +1010,24 @@ impl Pick {
                 .and_then(|w| serde_json::from_value(w.clone()).ok())
                 .unwrap_or_default(),
             fetch: v.get("fetch").and_then(Value::as_bool).unwrap_or(false),
+            embedded: false,
+        })
+    }
+
+    /// The list for `seamdiff embed` on a folder outside any repository.
+    pub fn embedded(dir: PathBuf, what: Vec<String>, fetch: bool) -> Result<Pick> {
+        if find_repos(&dir, None, false).0.is_empty() {
+            bail!("{}", no_repository(&dir));
+        }
+        Ok(Pick {
+            dir,
+            workspace: None,
+            workspace_label: None,
+            workspace_cwd: None,
+            placement: DEFAULT_PLACEMENT.into(),
+            what,
+            fetch,
+            embedded: true,
         })
     }
 
@@ -1022,6 +1043,9 @@ impl Pick {
     /// When the review of `root` is open already: goes there (reloading it)
     /// and forgets this picker, which is then to close.
     pub fn go_to_open_review(&self, root: &Path) -> bool {
+        if self.embedded {
+            return false;
+        }
         let (Some(dir), Ok(pane)) = (state_dir(), env::var("HERDR_PANE_ID")) else {
             return false;
         };
@@ -1071,6 +1095,9 @@ impl Pick {
 
     /// Records this pane under `key`, and only there, and names its tab.
     fn become_pane(&self, key: String, project: &str) {
+        if self.embedded {
+            return;
+        }
         let Ok(pane) = env::var("HERDR_PANE_ID") else {
             return;
         };
@@ -1102,6 +1129,22 @@ fn truthy(v: &str) -> bool {
         v.trim().to_ascii_lowercase().as_str(),
         "1" | "true" | "yes" | "on"
     )
+}
+
+/// The arguments of `seamdiff embed`, after those config.env adds to every
+/// review (`args`, `fetch`), as `open-pane` adds them.
+pub fn embed_args(args: Vec<String>) -> Vec<String> {
+    let _ = OUTSIDE_PLUGIN.set(outside_plugin_dirs());
+    let mut all: Vec<String> = config("args")
+        .map(|a| a.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    all.extend(args);
+    let has = |a: &str| all.iter().any(|x| x == a);
+    if has("--branch") && !has("--fetch") && config("fetch").is_some_and(|v| truthy(&v)) {
+        // First, so that it stays an option whatever follows a `--`.
+        all.insert(0, "--fetch".into());
+    }
+    all
 }
 
 pub fn open_pane(args: &[String]) -> Result<()> {

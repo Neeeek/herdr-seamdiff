@@ -130,38 +130,34 @@ repos=~/work/shop/api:~/work/shop/web  # or name the repositories yourself
 
 ### Choosing a repository
 
-In a folder outside any git repository, such as a project folder that holds
-several, the review pane opens on a list instead:
+In a folder that is not in a git repository but holds several, the review opens
+on a list of them:
 
-```
- Review which repository? (branch)           ~/work/shop  ·  found just now, r looks again
-     Repository  Branch         Agents, panes
-  1  api         feature/cart   api
-  2  web         main           web
-  3  libs/ui     main
-```
+![The list of repositories in ~/work/shop: api, libs/ui and web, each with its branch](docs/repositories.svg)
 
-`Enter` (or a digit, or a click) opens the review of that repository in the
-same pane, which then behaves as if it had been opened on it: calling the
-action again from there reuses it, and a repository whose review is open
-already takes you to that review instead. `b` or `Backspace` goes back from the
-review to the list, to take another repository. `q` closes the list, or the
-review opened from it.
+| Keys                        | Action                                       |
+| --------------------------- | -------------------------------------------- |
+| `Enter`, a digit or a click | review that repository, in the same pane     |
+| `b` `Backspace`             | in the review: back to the list              |
+| `r`                         | look for repositories again                  |
+| `q` `Esc`                   | close the list, or the review opened from it |
 
-The list holds the repositories the workspace's panes and agents work in, and
-then either:
+In herdr, the list starts with the repositories the workspace's panes and agents
+work in, and says who works where. If a review of the one you choose is open
+already, you go to that review. The status bar shows the command that opens the
+chosen repository from a [script](#another-repository-from-scripts-and-keys).
 
-- those of `repos=` in `config.env` that lie in this folder, when there are
-  any: paths separated by `:` as in `PATH`, `~` for the home folder, relative
-  ones taken from the folder. One list can serve every project, since each
-  folder shows only its own;
-- or else those found up to `scan_depth` folders below (2 by default; hidden
-  folders, `node_modules`, `target`, `vendor`, `dist` and `build` are skipped,
-  and repositories are not searched inside). The search is remembered for the
-  folder, so the list opens at once the next time; `r` searches again.
+The rest comes from the folder itself: the repositories up to two folders below
+it. Hidden folders, `node_modules`, `target`, `vendor`, `dist` and `build` are
+skipped, and repositories are not searched inside. The search is remembered, so
+the list opens at once the next time.
 
-The status bar shows the command that opens the selected repository from a
-script.
+Two settings in [`config.env`](#in-herdr) change that:
+
+- `scan_depth` is how many folders deep to look;
+- `repos` names the repositories instead: paths separated by `:`, with `~` for
+  the home folder. Each folder lists only those inside it, so one setting can
+  serve every project.
 
 ### Branch reviews
 

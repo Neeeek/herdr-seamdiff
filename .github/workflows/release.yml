@@ -9,7 +9,7 @@
 # already on crates.io is left as it is.
 #
 # crates.io trusts this workflow (Trusted Publishing: the crate's settings
-# name Neeeek/herdr-seamdiff and release.yml), so no token is stored here:
+# name Neeeek/seamdiff and release.yml), so no token is stored here:
 # the job proves where it runs and gets a short-lived token to publish with.
 name: Release
 
@@ -154,7 +154,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           code=$(curl -s -o /dev/null -w '%{http_code}' \
-            -A "herdr-seamdiff release workflow (github.com/Neeeek/herdr-seamdiff)" \
+            -A "seamdiff release workflow (github.com/Neeeek/seamdiff)" \
             "https://crates.io/api/v1/crates/seamdiff/$version")
           if [ "$code" = 200 ]; then
             echo "seamdiff $version is on crates.io already"

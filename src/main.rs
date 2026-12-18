@@ -58,7 +58,8 @@ Options:
   --fetch             with --branch: fetch the default branch from origin first
                       (in the background; the local base until it is done)
   -w                  ignore whitespace
-  --snapshot <file>   render one frame to .svg, .png or .txt and exit
+  --snapshot <file>   render one frame to .svg, .png, .txt or .cells (text and
+                      a map of the backgrounds, for tests) and exit
   --size <W>x<H>      snapshot size in cells (default 200x50)
   --keys \"<k> ...\"    keys to press before the snapshot (n, N, ], [, j, k, tab, w, ...)
   -h, --help          this text
@@ -614,6 +615,7 @@ fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
     match ext {
         "png" => std::fs::write(path, snapshot::to_png(buf))?,
         "txt" => std::fs::write(path, snapshot::to_text(buf))?,
+        "cells" => std::fs::write(path, snapshot::to_cells(buf))?,
         _ => std::fs::write(path, snapshot::to_svg(buf))?,
     }
     Ok(())

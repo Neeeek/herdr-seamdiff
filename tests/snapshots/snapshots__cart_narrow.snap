@@ -1,0 +1,62 @@
+---
+source: tests/snapshots.rs
+expression: "frame(shop(), & [], \"] ]\", \"80x24\")"
+---
+  ↑  ↓  │  ← 3/7 files →  │ Difference 1 of 5   HEAD (d0b375e)  ↔  Working tree
+ Changes  7 files       │ HEAD (d0b375e)  …cart.ts   ▎Working tree
+ ▾ assets               │ import { items } fro   1      1  import { items } fro
+     logo.bin           │ import { coupon } fr   2      2  import { coupon } fr▐
+ ▾ docs                 │                        3 ▇▁   3  import { discount } ▐
+     delivery.md        │ export interface Lin   4      4
+ ▾ src                  │   id: number;          5 ▇▁   5  export interface Lin▐
+     cart.ts            │   count: number;       6      6      id: number;     ▐
+     catalog.ts         │ }                      7 ▇▁   7      count: number;  ▐
+     discount.ts        │                        8      8  }
+     legacy.ts          │ export function tota   9 ▇▁   9                      ▐
+     validate.ts        │   let sum = 0;        10 ▇▁  10  export function tota▐
+                        │   for (const line of  11     11    let sum = 0;      ▐
+                        │     const item = ite  12 ▇▁  12    for (const line of▐
+                        │     if (item) {       13     13      const product = ▐
+                        │       sum += item.pr  14     14      if (product) {  ▐
+                        │     }                 15 ▇▁  15        sum += product
+                        │   }                   16     16      }               ▐
+                        │   return coupon(sum)  17 ▇▁  17    }                 ▐
+                        │ }                     18 ▂   18    return discount(co▐
+                        │                              19  }                   ▐
+                        │                              20                      ▐
+                        │                              21  export function coun▐
+ src/cart.ts
+--- backgrounds
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbcbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccceeeeeeeeeeeeeeeeeeeeeeeeeeeed
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacfggfffffffffffffffffffffffccccccccccccccccccccccccccccd
+hhhhhhhhhhhhhhhhhhhhhhhhcfggfffffffffffffffffffffffffffffffggggffffffffffffffffd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccffffffffggggffffffffffffffffd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacffffffffffffffffffffffffffccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccffffffffffffffffffffffffffffd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacfffffffffffggggfffffffffffccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacfffffffffggggfffffffffffffffffffffffffffffffgggggggfffd
+aaaaaaaaaaaaaaaaaaaaaaaacffffffffffffffggggffffffffffffffffffffffffgggggggfffffd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccfffffffffffffffffffffgggggggd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacffffffffffffffffffffffffffccccccccccccccccccccccccccccd
+aaaaaaaaaaaaaaaaaaaaaaaacccccccccccccccccccccccccccfffffffffffffffffgggggggggffd
+aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccfffffffgfffffffffffffffffffd
+aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccfffffffffffffffffffffffffffd
+aaaaaaaaaaaaaaaaaaaaaaaaccccccccccccccccccccccccccccfffffffggggggggggggggggggggc
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- legend
+a #2b2d30
+b #26282c
+c #1e1f22
+d #3d3f43
+e #263c2d
+f #273a52
+g #3a5679
+h #43454a

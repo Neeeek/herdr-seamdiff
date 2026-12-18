@@ -10,7 +10,7 @@ repository = "https://github.com/Neeeek/seamdiff"
 readme = "README.md"
 keywords = ["diff", "git", "tui", "herdr", "code-review"]
 categories = ["command-line-utilities", "development-tools", "text-processing"]
-exclude = ["/docs/", "/.github/"]
+exclude = ["/docs/", "/.github/", "/tests/"]
 
 [dependencies]
 anyhow = "1"
@@ -28,3 +28,6 @@ unicode-width = "0.2"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[dev-dependencies]
+insta = "1.49.0"

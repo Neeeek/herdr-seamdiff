@@ -78,7 +78,7 @@ cargo build --release
 herdr plugin link "$PWD"
 ```
 
-For Claude Code, see [Development](#development).
+For Claude Code, see [CONTRIBUTING.md](CONTRIBUTING.md#in-claude-code).
 
 ## In herdr
 
@@ -382,28 +382,8 @@ came from somewhere else.
 
 ## Development
 
-```sh
-cargo test
-cargo run -- -C ../some-repo
-# Render a frame without a terminal (.svg, .png or .txt):
-cargo run -- -C ../some-repo --snapshot frame.svg --size 200x50 --keys "n n"
-```
-
-The Claude Code part is in `hooks/`: it starts `seamdiff embed`, which draws
-into a pipe, shows its frames and passes keys and clicks on (the protocol is
-described in `src/embed.rs`). Run it from a checkout, which uses your own
-build:
-
-```sh
-cargo build --release
-claude --plugin-dir .
-claude plugin validate .
-```
-
-Pull requests run formatting, clippy and the tests on Linux and macOS, and
-check the minimum Rust version. Changes are listed in
-[CHANGELOG.md](CHANGELOG.md), releases are made as [RELEASING.md](RELEASING.md)
-says, and security reports go through [SECURITY.md](SECURITY.md).
+Building, tests and trying a local checkout in herdr or Claude Code are
+described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

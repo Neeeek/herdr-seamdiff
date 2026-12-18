@@ -11,7 +11,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -49,6 +49,7 @@ impl Screen {
         // A folder only this user can enter: whoever reaches the socket can
         // press keys here.
         let dir = env::temp_dir().join(format!("seamdiff-{}", std::process::id()));
+        remove_stale(&dir);
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&dir)
@@ -113,6 +114,20 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Removes what an earlier process with this id left (one killed outright
+/// has no chance to clean up): only a folder of this user's, never a link,
+/// and never another user's, which `create` then refuses.
+fn remove_stale(dir: &Path) {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return;
+    };
+    // SAFETY: geteuid takes nothing and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if meta.is_dir() && meta.uid() == me {
+        let _ = fs::remove_dir_all(dir);
     }
 }
 
@@ -332,6 +347,22 @@ mod tests {
     use super::*;
     use ratatui::style::Style;
     use serde_json::json;
+
+    #[test]
+    fn stale_folders() {
+        let base = std::env::temp_dir().join(format!("seamdiff-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("old/inside")).unwrap();
+        remove_stale(&base.join("old"));
+        assert!(!base.join("old").exists());
+        // A link is left alone, and so is what it points to.
+        fs::create_dir_all(base.join("kept")).unwrap();
+        std::os::unix::fs::symlink(base.join("kept"), base.join("link")).unwrap();
+        remove_stale(&base.join("link"));
+        assert!(base.join("link").exists() && base.join("kept").exists());
+        remove_stale(&base.join("missing"));
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn base64_padding() {

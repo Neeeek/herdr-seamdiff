@@ -20,6 +20,12 @@ Notable changes to SeamDiff. The format follows
 - `--files` names the two files with `~` for the home folder, like the rest
   of SeamDiff.
 
+### Fixed
+
+- In Claude Code, the review could fail to start when an earlier one with
+  the same process id had been killed outright: the folder of its socket
+  was still there. It is now removed first.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

@@ -35,8 +35,10 @@ shows its file as it is, and the two scroll together. It runs in
 - Line blocks come from a histogram diff (imara-diff, the algorithm git uses).
   Changed words inside a modified block get a brighter background.
 - Syntax highlighting comes from syntect with bat's syntaxes, in a dark scheme.
-- Scrolling stays in step: the editor you scroll leads, and the other one keeps
-  the matching line a third of the way down the screen.
+- Scrolling stays in step: the other editor keeps the matching line a third of
+  the way down the screen. Where one side has lines the other lacks, that side
+  scrolls through them a line at a time while the other waits, so no line is
+  skipped.
 - A new or deleted file has nothing to compare with: it takes the whole width,
   as plain code on a light green (new) or red (deleted) background. Its header
   puts a `NEW FILE` or `DELETED FILE` label before its path, or an orange
@@ -73,9 +75,10 @@ on macOS. To run a local checkout:
 
 ```sh
 cargo build --release
-herdr plugin link "$PWD"   # in herdr
-claude --plugin-dir "$PWD" # in Claude Code, for one session
+herdr plugin link "$PWD"
 ```
+
+For Claude Code, see [Development](#development).
 
 ## In herdr
 
@@ -103,18 +106,12 @@ Actions:
 | `seamdiff.open-staged` | HEAD ↔ index                                   |
 | `seamdiff.open-branch` | merge base with origin/main ↔ working tree     |
 
-The viewer reviews the repository of the focused pane (to review another one,
-see [below](#another-repository-from-scripts-and-keys)) and opens in a tab of
-its own, `Diff | <project>`, right after the tab you called it from, and
-switches to it; the tab you came from (a lead agent, say) stays untouched.
-`<project>` is the herdr workspace name when the repository is the workspace's
-own, otherwise the repository's folder name (a worktree, another checkout).
-Calling the same action again for the same repository switches to the open
-review and reloads it instead of opening another tab; `q` closes the tab and
-brings you back to where you were. When the focused pane is not in a git
-repository (herdr opened a level above them, say), the pane opens on a list of
-the repositories around to choose from; see
-[below](#choosing-a-repository).
+The viewer reviews the repository of the focused pane (another one:
+[below](#another-repository-from-scripts-and-keys)) in a tab of its own,
+`Diff | <project>`, next to the tab you called it from, which stays as it was.
+Calling the action again for the same repository goes back to that review and
+reloads it; `q` closes the tab. Outside any git repository the pane opens on a
+[list](#choosing-a-repository) of the repositories around.
 
 Pane placement and default arguments can be set in `config.env` in the folder
 that `herdr plugin config-dir seamdiff` prints:
@@ -198,12 +195,13 @@ reviews the current directory in a herdr pane, and the focused pane's
 directory from a key binding; outside any repository, it opens the
 [list](#choosing-a-repository).
 
-The plugin folder's `bin/seamdiff` is the command to run. Put it on your
-`PATH` once, for key bindings and scripts, or use `cargo install seamdiff`
-(the pane still runs the plugin's own build):
+For key bindings and scripts, put `seamdiff` on your `PATH`: `cargo install
+seamdiff`, or the binary of a [release](https://github.com/Neeeek/seamdiff/releases).
+The pane it opens still runs the plugin's own build. With a plugin linked from a
+checkout, its `bin/seamdiff` does as well:
 
 ```sh
-ln -s ~/projects/seamdiff/bin/seamdiff ~/.local/bin/seamdiff  # where you linked the plugin from
+ln -s "$PWD/bin/seamdiff" ~/.local/bin/seamdiff  # in the checkout
 ```
 
 ```toml
@@ -278,8 +276,8 @@ It is the same viewer, drawn by Claude Code, so a few things differ from herdr:
 - When Claude asks you something, the review gives up the whole window; a click
   on it brings it back.
 
-The command is for the terminal only: Claude's desktop app does not have it. In
-the app's own terminal pane, run `seamdiff` [by itself](#in-any-terminal).
+The command is for Claude Code in the terminal: the desktop app does not have
+it. Anywhere else, run `seamdiff` [by itself](#in-any-terminal).
 
 Written for and tested with Claude Code 2.1.351, on macOS.
 
@@ -403,21 +401,9 @@ claude plugin validate .
 ```
 
 Pull requests run formatting, clippy and the tests on Linux and macOS, and
-check the minimum Rust version; a merge to `main` runs them again on Linux.
-Jobs that GitHub finds no runner for (macOS runners run short at times) are
-rerun automatically, up to 3 times. `main` is also audited weekly against the
-RustSec advisory database. Changes are listed in [CHANGELOG.md](CHANGELOG.md),
-and security reports go through [SECURITY.md](SECURITY.md).
-
-To release: set the new version in `Cargo.toml`, `herdr-plugin.toml` and
-`.claude-plugin/plugin.json` (a test compares them), add its section to
-`CHANGELOG.md`, and push a tag `vX.Y.Z` right after the merge: until the
-release is out, new installs find nothing to download and build from source.
-The release workflow builds static Linux binaries (musl) and macOS binaries for
-x86_64 and arm64, attests their provenance, and attaches them with `SHA256SUMS`
-to the GitHub release, which `scripts/install.sh` downloads from; then it
-publishes the crate to crates.io through Trusted Publishing, with no stored
-token.
+check the minimum Rust version. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md), releases are made as [RELEASING.md](RELEASING.md)
+says, and security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 

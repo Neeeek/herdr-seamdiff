@@ -20,6 +20,7 @@ use std::env;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -34,6 +35,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
 use ratatui::layout::Rect;
+use ratatui::style::Color;
 
 use crate::app::{App, Msg};
 use crate::git::{ChangedFile, FileStatus, Repo, Source, Spec};
@@ -443,11 +445,35 @@ impl Screen {
         match self {
             Screen::Terminal(t) => {
                 execute!(io::stdout(), BeginSynchronizedUpdate)?;
-                t.draw(|f| draw(f.buffer_mut()))?;
+                t.draw(|f| {
+                    draw(f.buffer_mut());
+                    if *NO_UNDERLINE_COLOR {
+                        plain_underlines(f.buffer_mut());
+                    }
+                })?;
                 execute!(io::stdout(), EndSynchronizedUpdate)?;
                 Ok(())
             }
             Screen::Embedded(s) => s.frame(draw),
+        }
+    }
+}
+
+/// Terminal.app has no underline colors: it reads the code for one,
+/// `58;2;r;g;b`, as separate codes, and its 2 is faint text, which then stays
+/// on every cell drawn after it in that frame.
+static NO_UNDERLINE_COLOR: LazyLock<bool> =
+    LazyLock::new(|| env::var_os("TERM_PROGRAM").is_some_and(|t| t == "Apple_Terminal"));
+
+/// Underlines without their own color: a line under text takes the text's
+/// color, and one under a blank cell the color it was meant to have.
+fn plain_underlines(buf: &mut Buffer) {
+    for cell in buf.content.iter_mut() {
+        if cell.underline_color != Color::Reset {
+            if cell.symbol() == " " {
+                cell.fg = cell.underline_color;
+            }
+            cell.underline_color = Color::Reset;
         }
     }
 }
@@ -595,6 +621,29 @@ fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_underlines_drop_their_color() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        use ratatui::style::{Color, Modifier, Style};
+        let mut buf = Buffer::empty(Rect::new(0, 0, 3, 1));
+        let line = Color::Rgb(1, 2, 3);
+        let style = Style::new()
+            .fg(Color::Rgb(9, 9, 9))
+            .add_modifier(Modifier::UNDERLINED)
+            .underline_color(line);
+        buf.set_string(0, 0, "a ", style);
+        super::plain_underlines(&mut buf);
+        let (a, blank) = (&buf[(0, 0)], &buf[(1, 0)]);
+        assert_eq!(
+            (a.fg, a.underline_color),
+            (Color::Rgb(9, 9, 9), Color::Reset)
+        );
+        assert_eq!((blank.fg, blank.underline_color), (line, Color::Reset));
+        assert!(a.modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(buf[(2, 0)].underline_color, Color::Reset);
+    }
+
     /// Claude Code and herdr read the version from files of their own, and
     /// the install downloads the release that Cargo.toml names.
     #[test]

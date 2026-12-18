@@ -1,0 +1,91 @@
+---
+source: tests/snapshots.rs
+expression: "catalog_frame(\"press:159,10 drag:159,25 drag:159,35 release:159,35\")"
+---
+  ↑  ↓  │  ← 1/1 files →  │ 3 differences                                                                             HEAD (afe717a)  ↔  Working tree   ?  help
+ HEAD (afe717a)  catalog.ts                                                       ▎Working tree
+   { id: 172, name: "Item 172", price: 516 },                           175        205    { id: 172, name: "Item 172", price: 516 },
+   { id: 173, name: "Item 173", price: 519 },                           176        206    { id: 173, name: "Item 173", price: 519 },                           ▐
+   { id: 174, name: "Item 174", price: 522 },                           177        207    { id: 174, name: "Item 174", price: 522 },                           ▐
+   { id: 175, name: "Item 175", price: 525 },                           178        208    { id: 175, name: "Item 175", price: 525 },                           ▐
+   { id: 176, name: "Item 176", price: 528 },                           179        209    { id: 176, name: "Item 176", price: 528 },                           ▐
+   { id: 177, name: "Item 177", price: 531 },                           180        210    { id: 177, name: "Item 177", price: 531 },                           ▐
+   { id: 178, name: "Item 178", price: 534 },                           181        211    { id: 178, name: "Item 178", price: 534 },                           ▐
+   { id: 179, name: "Item 179", price: 537 },                           182        212    { id: 179, name: "Item 179", price: 537 },
+   { id: 180, name: "Item 180", price: 540 },                           183        213    { id: 180, name: "Item 180", price: 540 },
+   { id: 181, name: "Item 181", price: 543 },                           184        214    { id: 181, name: "Item 181", price: 543 },
+   { id: 182, name: "Item 182", price: 546 },                           185        215    { id: 182, name: "Item 182", price: 546 },
+   { id: 183, name: "Item 183", price: 549 },                           186        216    { id: 183, name: "Item 183", price: 549 },
+   { id: 184, name: "Item 184", price: 552 },                           187        217    { id: 184, name: "Item 184", price: 552 },
+   { id: 185, name: "Item 185", price: 555 },                           188        218    { id: 185, name: "Item 185", price: 555 },
+   { id: 186, name: "Item 186", price: 558 },                           189        219    { id: 186, name: "Item 186", price: 558 },
+   { id: 187, name: "Item 187", price: 561 },                           190        220    { id: 187, name: "Item 187", price: 561 },
+   { id: 188, name: "Item 188", price: 564 },                           191        221    { id: 188, name: "Item 188", price: 564 },
+   { id: 189, name: "Item 189", price: 567 },                           192        222    { id: 189, name: "Item 189", price: 567 },
+   { id: 190, name: "Item 190", price: 570 },                           193        223    { id: 190, name: "Item 190", price: 570 },
+   { id: 191, name: "Item 191", price: 573 },                           194        224    { id: 191, name: "Item 191", price: 573 },
+   { id: 192, name: "Item 192", price: 576 },                           195        225    { id: 192, name: "Item 192", price: 576 },
+   { id: 193, name: "Item 193", price: 579 },                           196        226    { id: 193, name: "Item 193", price: 579 },
+   { id: 194, name: "Item 194", price: 582 },                           197        227    { id: 194, name: "Item 194", price: 582 },                           ▐
+   { id: 195, name: "Item 195", price: 585 },                           198        228    { id: 195, name: "Item 195", price: 585 },                           ▐
+   { id: 196, name: "Item 196", price: 588 },                           199        229    { id: 196, name: "Item 196", price: 588 },
+   { id: 197, name: "Item 197", price: 591 },                           200        230    { id: 197, name: "Item 197", price: 591 },
+   { id: 198, name: "Item 198", price: 594 },                           201        231    { id: 198, name: "Item 198", price: 594 },
+   { id: 199, name: "Item 199", price: 597 },                           202        232    { id: 199, name: "Item 199", price: 597 },
+   { id: 200, name: "Item 200", price: 600 },                           203      ▄ 233    { id: 225, name: "Item 225", price: 675 },
+   { id: 201, name: "Item 201", price: 603 },                           204        234    { id: 226, name: "Item 226", price: 678 },
+   { id: 202, name: "Item 202", price: 606 },                           205        235    { id: 227, name: "Item 227", price: 681 },
+   { id: 203, name: "Item 203", price: 609 },                           206     ▁  236    { id: 228, name: "Item 228", price: 684 },
+   { id: 204, name: "Item 204", price: 612 },                           207        237    { id: 229, name: "Item 229", price: 687 },
+   { id: 205, name: "Item 205", price: 615 },                           208        238    { id: 230, name: "Item 230", price: 690 },
+   { id: 206, name: "Item 206", price: 618 },                           209        239    { id: 231, name: "Item 231", price: 693 },                           ▐
+   { id: 207, name: "Item 207", price: 621 },                           210        240    { id: 232, name: "Item 232", price: 696 },
+   { id: 208, name: "Item 208", price: 624 },                           211        241    { id: 233, name: "Item 233", price: 699 },
+ catalog.ts                                                             n/N next/prev change   ]/[ next/prev file   w whitespace   t tree   ? all keys   q quit
+--- backgrounds
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccce
+ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+--- legend
+a #2b2d30
+b #26282c
+c #1e1f22
+d #3c3e42
+e #3d3f43

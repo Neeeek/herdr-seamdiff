@@ -31,6 +31,18 @@ pub struct Picker {
     msg: Option<String>,
 }
 
+/// The columns of the list: how wide the repository, the branch and who
+/// works there are (0: not shown), and where the branch (`fixed`) and who
+/// (`who_x`) start.
+#[derive(Clone, Copy)]
+struct Columns {
+    name_w: usize,
+    branch_w: usize,
+    fixed: usize,
+    who_x: usize,
+    who_w: usize,
+}
+
 const HINTS: &str = "Enter open   ↑ ↓ choose   r look again   q close ";
 
 impl Picker {
@@ -235,32 +247,15 @@ impl Picker {
             self.top = self.sel + 1 - rows;
         }
 
-        // Columns: number, repository (its folder, from the one the picker
-        // is on), branch, and who works there in whatever room is left. Who
-        // and branch give way on narrow screens.
         let labels: Vec<String> = self.items.iter().map(|f| self.label(f)).collect();
-        let widest = |w: &mut dyn Iterator<Item = usize>, cap: usize| w.max().unwrap_or(0).min(cap);
-        let total = l.width as usize;
-        let name_w = widest(&mut labels.iter().map(|s| width(s)), 48)
-            .max(10)
-            .min(total.saturating_sub(6));
-        let mut branch_w = widest(
-            &mut self
-                .items
-                .iter()
-                .map(|f| width(f.branch.as_deref().unwrap_or_default())),
-            28,
-        )
-        .max(6);
-        let fixed = 5 + name_w + 2;
-        if fixed + branch_w > total {
-            branch_w = 0;
-        }
-        let gap = |w: usize| if w > 0 { w + 2 } else { 0 };
-        let who_x = fixed + gap(branch_w);
-        let who_w = total.saturating_sub(who_x + 1);
-        let anyone = self.items.iter().any(|f| !f.who.is_empty());
-        let who_w = if anyone && who_w >= 8 { who_w } else { 0 };
+        let c = self.columns(&labels, l.width as usize);
+        let Columns {
+            name_w,
+            branch_w,
+            fixed,
+            who_x,
+            who_w,
+        } = c;
 
         let hs = Style::new().fg(HEADER_FG).bg(HEADER_BG);
         fill(buf, head, HEADER_BG);
@@ -288,50 +283,96 @@ impl Picker {
         }
 
         for (row, i) in (self.top..self.items.len()).take(rows).enumerate() {
-            let f = &self.items[i];
-            let y = l.y + row as u16;
-            let chosen = i == self.sel;
-            let bg = if chosen { SELECTION_BG } else { EDITOR_BG };
-            fill(buf, Rect::new(l.x, y, l.width, 1), bg);
-            let st = |fg| Style::new().fg(fg).bg(bg);
-            if i < 9 {
-                text(
-                    buf,
-                    l.x + 1,
-                    y,
-                    3,
-                    &format!("{:>2}", i + 1),
-                    st(LINE_NUMBER_CHANGED),
-                );
-            }
+            self.draw_row(buf, i, l.y + row as u16, &labels[i], c);
+        }
+    }
+
+    /// Columns: number, repository (its folder, from the one the picker
+    /// is on), branch, and who works there in whatever room is left. Who
+    /// and branch give way on narrow screens.
+    fn columns(&self, labels: &[String], total: usize) -> Columns {
+        let widest = |w: &mut dyn Iterator<Item = usize>, cap: usize| w.max().unwrap_or(0).min(cap);
+        let name_w = widest(&mut labels.iter().map(|s| width(s)), 48)
+            .max(10)
+            .min(total.saturating_sub(6));
+        let mut branch_w = widest(
+            &mut self
+                .items
+                .iter()
+                .map(|f| width(f.branch.as_deref().unwrap_or_default())),
+            28,
+        )
+        .max(6);
+        let fixed = 5 + name_w + 2;
+        if fixed + branch_w > total {
+            branch_w = 0;
+        }
+        let gap = |w: usize| if w > 0 { w + 2 } else { 0 };
+        let who_x = fixed + gap(branch_w);
+        let who_w = total.saturating_sub(who_x + 1);
+        let anyone = self.items.iter().any(|f| !f.who.is_empty());
+        let who_w = if anyone && who_w >= 8 { who_w } else { 0 };
+        Columns {
+            name_w,
+            branch_w,
+            fixed,
+            who_x,
+            who_w,
+        }
+    }
+
+    /// The repository `i` of the list, in the row at `y`.
+    fn draw_row(&self, buf: &mut Buffer, i: usize, y: u16, label: &str, c: Columns) {
+        let Columns {
+            name_w,
+            branch_w,
+            fixed,
+            who_x,
+            who_w,
+        } = c;
+        let l = self.list;
+        let f = &self.items[i];
+        let chosen = i == self.sel;
+        let bg = if chosen { SELECTION_BG } else { EDITOR_BG };
+        fill(buf, Rect::new(l.x, y, l.width, 1), bg);
+        let st = |fg| Style::new().fg(fg).bg(bg);
+        if i < 9 {
             text(
                 buf,
-                l.x + 5,
+                l.x + 1,
                 y,
-                name_w as u16,
-                &truncate_left(&labels[i], name_w),
-                st(PANEL_FG).add_modifier(Modifier::BOLD),
+                3,
+                &format!("{:>2}", i + 1),
+                st(LINE_NUMBER_CHANGED),
             );
-            if branch_w > 0 {
-                text(
-                    buf,
-                    l.x + fixed as u16,
-                    y,
-                    branch_w as u16,
-                    &truncate_right(f.branch.as_deref().unwrap_or_default(), branch_w),
-                    st(STATUS_MODIFIED),
-                );
-            }
-            if who_w > 0 {
-                text(
-                    buf,
-                    l.x + who_x as u16,
-                    y,
-                    who_w as u16,
-                    &truncate_right(&f.who.join(", "), who_w),
-                    st(STATUS_ADDED),
-                );
-            }
+        }
+        text(
+            buf,
+            l.x + 5,
+            y,
+            name_w as u16,
+            &truncate_left(label, name_w),
+            st(PANEL_FG).add_modifier(Modifier::BOLD),
+        );
+        if branch_w > 0 {
+            text(
+                buf,
+                l.x + fixed as u16,
+                y,
+                branch_w as u16,
+                &truncate_right(f.branch.as_deref().unwrap_or_default(), branch_w),
+                st(STATUS_MODIFIED),
+            );
+        }
+        if who_w > 0 {
+            text(
+                buf,
+                l.x + who_x as u16,
+                y,
+                who_w as u16,
+                &truncate_right(&f.who.join(", "), who_w),
+                st(STATUS_ADDED),
+            );
         }
     }
 

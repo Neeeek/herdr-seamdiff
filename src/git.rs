@@ -334,20 +334,17 @@ impl Repo {
     /// * `rev`: rev ↔ working tree
     /// * `a b` or `a..b`: a ↔ b; `a...b`: merge-base(a, b) ↔ b
     pub fn spec(&self, revs: &[String], staged: bool, branch: bool) -> Result<Spec> {
-        let head_sha = self.resolve("HEAD");
-        let head = match &head_sha {
-            Some(sha) => self.rev_source(sha, "HEAD"),
+        let (head, head_rev) = match self.resolve("HEAD") {
+            Some(sha) => (self.rev_source(&sha, "HEAD"), sha),
             None => {
                 let empty = self.git(&["hash-object", "-t", "tree", "/dev/null"])?;
-                Source::Rev {
-                    rev: empty.trim().to_string(),
+                let rev = empty.trim().to_string();
+                let head = Source::Rev {
+                    rev: rev.clone(),
                     label: "(no commits)".into(),
-                }
+                };
+                (head, rev)
             }
-        };
-        let head_rev = match &head {
-            Source::Rev { rev, .. } => rev.clone(),
-            _ => unreachable!(),
         };
 
         if staged {
@@ -372,15 +369,15 @@ impl Repo {
                     include_untracked: true,
                 });
             }
-            [one] if one.contains("...") => {
-                let (a, b) = one.split_once("...").unwrap();
-                (a.to_string(), Some(b.to_string()), true)
+            [one] => {
+                if let Some((a, b)) = one.split_once("...") {
+                    (a.to_string(), Some(b.to_string()), true)
+                } else if let Some((a, b)) = one.split_once("..") {
+                    (a.to_string(), Some(b.to_string()), false)
+                } else {
+                    (one.clone(), None, false)
+                }
             }
-            [one] if one.contains("..") => {
-                let (a, b) = one.split_once("..").unwrap();
-                (a.to_string(), Some(b.to_string()), false)
-            }
-            [one] => (one.clone(), None, false),
             [a, b] => (a.clone(), Some(b.clone()), false),
             _ => bail!("expected at most two revisions"),
         };

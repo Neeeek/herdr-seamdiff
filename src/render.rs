@@ -742,9 +742,37 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         );
     }
 
-    // Where lines were added on the other side, this side marks the
-    // insertion point with a thin line: an underline of the line above.
-    for b in v.blocks.iter().filter(|_| tint.is_none()) {
+    if tint.is_none() {
+        draw_insertion_marks(buf, v, side, code, nums, top, g.body_h);
+    }
+
+    // Notes for files that cannot be shown as text.
+    let note = match side {
+        Side::Left => v.left_note.as_deref(),
+        Side::Right => v.right_note.as_deref(),
+    };
+    if let Some(n) = note {
+        centered(
+            buf,
+            Rect::new(code.x, code.y, code.width + nums.width, g.body_h),
+            n,
+            Style::new().fg(PANEL_DIM).bg(EDITOR_BG),
+        );
+    }
+}
+
+/// Where lines were added on the other side, this side marks the insertion
+/// point with a thin line: an underline of the line above.
+fn draw_insertion_marks(
+    buf: &mut Buffer,
+    v: &FileView,
+    side: Side,
+    code: Rect,
+    nums: Rect,
+    top: isize,
+    body_h: u16,
+) {
+    for b in &v.blocks {
         let (start, len) = match side {
             Side::Left => (b.l1, b.l2 - b.l1),
             Side::Right => (b.r1, b.r2 - b.r1),
@@ -754,7 +782,7 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         }
         let color = colors(b.kind).marker;
         let rel = start as isize - top;
-        if rel < 0 || rel > g.body_h as isize {
+        if rel < 0 || rel > body_h as isize {
             continue;
         }
         let x0 = code.left().min(nums.left());
@@ -773,20 +801,6 @@ fn draw_editor(app: &App, buf: &mut Buffer, v: &FileView, side: Side) {
         for x in x0..x1 {
             buf[(x, y)].set_style(underline);
         }
-    }
-
-    // Notes for files that cannot be shown as text.
-    let note = match side {
-        Side::Left => v.left_note.as_deref(),
-        Side::Right => v.right_note.as_deref(),
-    };
-    if let Some(n) = note {
-        centered(
-            buf,
-            Rect::new(code.x, code.y, code.width + nums.width, g.body_h),
-            n,
-            Style::new().fg(PANEL_DIM).bg(EDITOR_BG),
-        );
     }
 }
 

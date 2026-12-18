@@ -3,7 +3,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -236,73 +236,13 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     }
     let origin = Origin::find();
 
-    let mut all_args: Vec<String> = config("args")
-        .map(|a| a.split_whitespace().map(String::from).collect())
-        .unwrap_or_default();
-    all_args.extend(args.iter().cloned());
-    let opts = parse_pane_args(&all_args)?;
-    let mut viewer = opts.viewer.clone();
-    let has = |v: &[String], a: &str| v.iter().any(|x| x == a);
-    if has(&viewer, "--branch")
-        && !has(&viewer, "--fetch")
-        && config("fetch").is_some_and(|v| truthy(&v))
-    {
-        viewer.push("--fetch".into());
-    }
-    // Wrong arguments are reported here, not by a pane that opens to show them.
-    if let Err(e) = crate::parse(viewer.clone()) {
-        bail!("{}", e.to_string().lines().next().unwrap_or_default());
-    }
+    let (opts, viewer) = viewer_args(args)?;
     // What tells two reviews apart, and their tab label: --fetch is how one
     // is loaded, not a different one.
     let what: Vec<String> = viewer.iter().filter(|a| *a != "--fetch").cloned().collect();
     let fetch = has(&viewer, "--fetch");
 
-    // The directory to review: named, or the caller's.
-    let (dir, named) = match (&opts.agent, &opts.dir) {
-        (Some(name), dir) => {
-            let agent = agent_dir(name, origin.workspace.as_deref())?;
-            let dir = dir
-                .as_deref()
-                .map_or(agent.clone(), |d| agent.join(expand_tilde(d)));
-            (dir, Some(format!("--agent {name}")))
-        }
-        (None, Some(d)) => {
-            let base = env::current_dir().unwrap_or_default();
-            (base.join(expand_tilde(d)), Some("-C".to_string()))
-        }
-        (None, None) => (
-            origin
-                .cwd
-                .clone()
-                .context("cannot tell which directory to review")?,
-            None,
-        ),
-    };
-    if !dir.is_dir() {
-        bail!("not a directory: {}", tilde(&dir));
-    }
-    let mut picking = false;
-    let root_dir = match Repo::discover(&dir) {
-        Ok(r) => r.root,
-        // Two files need no repository.
-        Err(_) if has(&viewer, "--files") => dir.clone(),
-        Err(_) => match &named {
-            Some(how) => bail!("{how}: {} is not in a git repository", tilde(&dir)),
-            // Nothing to review here: the pane lets you choose one of the
-            // repositories around, if there are any.
-            None if find_repos(&dir, origin.workspace.as_deref(), false)
-                .0
-                .is_empty() =>
-            {
-                bail!("{}", no_repository(&dir))
-            }
-            None => {
-                picking = true;
-                dir.clone()
-            }
-        },
-    };
+    let (dir, root_dir, picking) = target(&opts, &viewer, &origin)?;
     let root = root_dir.display().to_string();
     let cwd = dir.display().to_string();
 
@@ -331,102 +271,31 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         false => review_key(&root, &what, &placement),
     };
 
-    // Already reviewing this repository: go there and reload (fetching
-    // first when asked to).
-    if let Some(dir) = &state {
-        let mut reviews = load_reviews(dir);
-        if let Some((pane, review_tab)) = live_review(&reviews, &key)
-            && call(&["plugin", "pane", "focus", &pane]).is_ok()
-        {
-            if let Some(t) = &origin.tab
-                && Some(t) != review_tab.as_ref()
-            {
-                let _ = fs::write(return_file(dir, &pane), t);
-            }
-            if let Some(t) = &review_tab {
-                let _ = call(&["tab", "focus", t]);
-            }
-            let key = if fetch && !picking { "F" } else { "r" };
-            let _ = call(&["pane", "send-keys", &pane, key]);
-            return Ok(());
-        }
-        // Gone or not ours any more: forget it and open a new one.
-        if reviews.remove(&key).is_some() {
-            save_reviews(dir, &reviews);
-        }
+    let reload = if fetch && !picking { "F" } else { "r" };
+    if let Some(dir) = &state
+        && go_to_review(dir, &key, &origin, reload)
+    {
+        return Ok(());
     }
 
-    let plugin = plugin_id();
-    let mut cmd: Vec<String> = [
-        "plugin",
-        "pane",
-        "open",
-        "--plugin",
-        &plugin,
-        "--entrypoint",
-        "diff",
-    ]
-    .map(String::from)
-    .to_vec();
-    let mut push = |a: &str, b: &str| {
-        cmd.push(a.to_string());
-        cmd.push(b.to_string());
-    };
-    push("--cwd", &cwd);
-    push("--env", &format!("SEAMDIFF_CWD={cwd}"));
-    if !viewer.is_empty() {
-        // The whole arguments, and for a viewer older than this one, the
-        // line it splits at blanks.
-        push("--env", &format!("SEAMDIFF_ARGV={}", json!(viewer)));
-        push("--env", &format!("SEAMDIFF_ARGS={}", viewer.join(" ")));
-    }
-    if picking {
-        let pick = json!({
+    let pick = picking.then(|| {
+        json!({
             "workspace": origin.workspace,
             "workspace_label": origin.workspace_label,
             "workspace_cwd": origin.workspace_cwd,
             "placement": placement,
             "what": what,
             "fetch": fetch,
-        });
-        push("--env", &format!("SEAMDIFF_PICK={pick}"));
-    }
-    // Each placement takes its own kind of target: overlay and popup always
-    // cover the active pane and refuse targets, a tab may name its workspace,
-    // split and zoomed need the pane they attach to. A dock review starts as
-    // a split of the side it is about to cover.
-    push(
-        "--placement",
-        if placement == "dock" {
-            "split"
-        } else {
-            &placement
-        },
+        })
+    });
+    let cmd = pane_open_command(
+        &origin,
+        &cwd,
+        &viewer,
+        pick.as_ref(),
+        &placement,
+        dock.as_ref(),
     );
-    match placement.as_str() {
-        "dock" => {
-            if let Some(plan) = &dock {
-                push("--target-pane", plan.anchor());
-                push("--direction", "right");
-            }
-        }
-        "tab" => {
-            if let Some(ws) = &origin.workspace {
-                push("--workspace", ws);
-            }
-            if let Some(t) = &origin.tab {
-                push("--env", &format!("SEAMDIFF_RETURN_TAB={t}"));
-            }
-        }
-        "split" | "zoomed" => {
-            if let Some(pane) = &origin.pane {
-                push("--target-pane", pane);
-            }
-        }
-        _ => {}
-    }
-    cmd.push("--focus".into());
-
     let refs: Vec<&str> = cmd.iter().map(String::as_str).collect();
     let res = call(&refs)?;
     let pane = res
@@ -451,20 +320,7 @@ pub fn open_pane(args: &[String]) -> Result<()> {
     if placement == "tab"
         && let Some(tab) = tab
     {
-        let project = project_name(
-            &root_dir,
-            origin.workspace_label.as_deref(),
-            origin.workspace_cwd.as_deref(),
-        );
-        let project = if picking {
-            PICKER_NAME.to_string()
-        } else {
-            project
-        };
-        let _ = call(&["tab", "rename", tab, &tab_label(&project, &what)]);
-        let _ = place_tab(tab, origin.workspace.as_deref(), origin.tab.as_deref());
-        // `--focus` focuses the pane but leaves another tab on screen.
-        let _ = call(&["tab", "focus", tab]);
+        settle_tab(tab, &root_dir, picking, &what, &origin);
     }
     if let (Some(dir), Some(pane)) = (&state, pane) {
         // Left over from an earlier pane with the same id.
@@ -476,6 +332,204 @@ pub fn open_pane(args: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether the arguments `v` have `a`.
+fn has(v: &[String], a: &str) -> bool {
+    v.iter().any(|x| x == a)
+}
+
+/// `open-pane`'s own options and the viewer's arguments: those config.env
+/// adds to every review (`args`, `fetch`), then those given.
+fn viewer_args(args: &[String]) -> Result<(PaneOpts, Vec<String>)> {
+    let mut all_args: Vec<String> = config("args")
+        .map(|a| a.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    all_args.extend(args.iter().cloned());
+    let opts = parse_pane_args(&all_args)?;
+    let mut viewer = opts.viewer.clone();
+    if has(&viewer, "--branch")
+        && !has(&viewer, "--fetch")
+        && config("fetch").is_some_and(|v| truthy(&v))
+    {
+        viewer.push("--fetch".into());
+    }
+    // Wrong arguments are reported here, not by a pane that opens to show them.
+    if let Err(e) = crate::parse(viewer.clone()) {
+        bail!("{}", e.to_string().lines().next().unwrap_or_default());
+    }
+    Ok((opts, viewer))
+}
+
+/// What to review: the directory, the top of its repository (the directory
+/// itself where there is none) and whether the pane is to open on a list
+/// of the repositories around instead.
+fn target(opts: &PaneOpts, viewer: &[String], origin: &Origin) -> Result<(PathBuf, PathBuf, bool)> {
+    // The directory to review: named, or the caller's.
+    let (dir, named) = match (&opts.agent, &opts.dir) {
+        (Some(name), dir) => {
+            let agent = agent_dir(name, origin.workspace.as_deref())?;
+            let dir = dir
+                .as_deref()
+                .map_or(agent.clone(), |d| agent.join(expand_tilde(d)));
+            (dir, Some(format!("--agent {name}")))
+        }
+        (None, Some(d)) => {
+            let base = env::current_dir().unwrap_or_default();
+            (base.join(expand_tilde(d)), Some("-C".to_string()))
+        }
+        (None, None) => (
+            origin
+                .cwd
+                .clone()
+                .context("cannot tell which directory to review")?,
+            None,
+        ),
+    };
+    if !dir.is_dir() {
+        bail!("not a directory: {}", tilde(&dir));
+    }
+    let mut picking = false;
+    let root_dir = match Repo::discover(&dir) {
+        Ok(r) => r.root,
+        // Two files need no repository.
+        Err(_) if has(viewer, "--files") => dir.clone(),
+        Err(_) => match &named {
+            Some(how) => bail!("{how}: {} is not in a git repository", tilde(&dir)),
+            // Nothing to review here: the pane lets you choose one of the
+            // repositories around, if there are any.
+            None if find_repos(&dir, origin.workspace.as_deref(), false)
+                .0
+                .is_empty() =>
+            {
+                bail!("{}", no_repository(&dir))
+            }
+            None => {
+                picking = true;
+                dir.clone()
+            }
+        },
+    };
+    Ok((dir, root_dir, picking))
+}
+
+/// Already reviewing this repository: go there and reload it, with the key
+/// `reload` (`F` fetches first). False when no review is recorded under
+/// `key`, or the one recorded is gone: it is then forgotten.
+fn go_to_review(dir: &Path, key: &str, origin: &Origin, reload: &str) -> bool {
+    let mut reviews = load_reviews(dir);
+    if let Some((pane, review_tab)) = live_review(&reviews, key)
+        && call(&["plugin", "pane", "focus", &pane]).is_ok()
+    {
+        if let Some(t) = &origin.tab
+            && Some(t) != review_tab.as_ref()
+        {
+            let _ = fs::write(return_file(dir, &pane), t);
+        }
+        if let Some(t) = &review_tab {
+            let _ = call(&["tab", "focus", t]);
+        }
+        let _ = call(&["pane", "send-keys", &pane, reload]);
+        return true;
+    }
+    // Gone or not ours any more: forget it and open a new one.
+    if reviews.remove(key).is_some() {
+        save_reviews(dir, &reviews);
+    }
+    false
+}
+
+/// The herdr command that opens the viewer's pane.
+fn pane_open_command(
+    origin: &Origin,
+    cwd: &str,
+    viewer: &[String],
+    pick: Option<&Value>,
+    placement: &str,
+    dock: Option<&dock::Plan>,
+) -> Vec<String> {
+    let plugin = plugin_id();
+    let mut cmd: Vec<String> = [
+        "plugin",
+        "pane",
+        "open",
+        "--plugin",
+        &plugin,
+        "--entrypoint",
+        "diff",
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut push = |a: &str, b: &str| {
+        cmd.push(a.to_string());
+        cmd.push(b.to_string());
+    };
+    push("--cwd", cwd);
+    push("--env", &format!("SEAMDIFF_CWD={cwd}"));
+    if !viewer.is_empty() {
+        // The whole arguments, and for a viewer older than this one, the
+        // line it splits at blanks.
+        push("--env", &format!("SEAMDIFF_ARGV={}", json!(viewer)));
+        push("--env", &format!("SEAMDIFF_ARGS={}", viewer.join(" ")));
+    }
+    if let Some(pick) = pick {
+        push("--env", &format!("SEAMDIFF_PICK={pick}"));
+    }
+    // Each placement takes its own kind of target: overlay and popup always
+    // cover the active pane and refuse targets, a tab may name its workspace,
+    // split and zoomed need the pane they attach to. A dock review starts as
+    // a split of the side it is about to cover.
+    push(
+        "--placement",
+        if placement == "dock" {
+            "split"
+        } else {
+            placement
+        },
+    );
+    match placement {
+        "dock" => {
+            if let Some(plan) = dock {
+                push("--target-pane", plan.anchor());
+                push("--direction", "right");
+            }
+        }
+        "tab" => {
+            if let Some(ws) = &origin.workspace {
+                push("--workspace", ws);
+            }
+            if let Some(t) = &origin.tab {
+                push("--env", &format!("SEAMDIFF_RETURN_TAB={t}"));
+            }
+        }
+        "split" | "zoomed" => {
+            if let Some(pane) = &origin.pane {
+                push("--target-pane", pane);
+            }
+        }
+        _ => {}
+    }
+    cmd.push("--focus".into());
+    cmd
+}
+
+/// Names the tab herdr opened for the review, puts it where `tab_position`
+/// says and shows it.
+fn settle_tab(tab: &str, root_dir: &Path, picking: bool, what: &[String], origin: &Origin) {
+    let project = project_name(
+        root_dir,
+        origin.workspace_label.as_deref(),
+        origin.workspace_cwd.as_deref(),
+    );
+    let project = if picking {
+        PICKER_NAME.to_string()
+    } else {
+        project
+    };
+    let _ = call(&["tab", "rename", tab, &tab_label(&project, what)]);
+    let _ = place_tab(tab, origin.workspace.as_deref(), origin.tab.as_deref());
+    // `--focus` focuses the pane but leaves another tab on screen.
+    let _ = call(&["tab", "focus", tab]);
 }
 
 /// Called when the viewer quits: back to the tab the review was opened from,

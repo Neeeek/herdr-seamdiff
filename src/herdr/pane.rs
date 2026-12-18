@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::api::{api, call, plugin_id};
-use super::config::{OUTSIDE_PLUGIN, config, outside_plugin_dirs, state_dir, truthy};
+use super::config::{OUTSIDE_PLUGIN, add_fetch, config, outside_plugin_dirs, state_dir};
 use super::discover::{agent_dir, find_repos, no_repository};
 use super::reviews::{live_review, load_reviews, pick_key, return_file, review_key, save_reviews};
 use super::{DEFAULT_PLACEMENT, PICKER_NAME, expand_tilde, project_name, tab_label, tilde};
@@ -348,12 +348,7 @@ fn viewer_args(args: &[String]) -> Result<(PaneOpts, Vec<String>)> {
     all_args.extend(args.iter().cloned());
     let opts = parse_pane_args(&all_args)?;
     let mut viewer = opts.viewer.clone();
-    if has(&viewer, "--branch")
-        && !has(&viewer, "--fetch")
-        && config("fetch").is_some_and(|v| truthy(&v))
-    {
-        viewer.push("--fetch".into());
-    }
+    add_fetch(&mut viewer);
     // Wrong arguments are reported here, not by a pane that opens to show them.
     if let Err(e) = crate::parse(viewer.clone()) {
         bail!("{}", e.to_string().lines().next().unwrap_or_default());

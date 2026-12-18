@@ -131,6 +131,23 @@ fn parse(args: Vec<String>) -> Result<Opts> {
     if o.fetch && !o.branch {
         bail!("--fetch goes with --branch");
     }
+    let modes = [
+        (o.staged, "--staged"),
+        (o.branch, "--branch"),
+        (o.files.is_some(), "--files"),
+    ];
+    let mut given = modes.iter().filter(|m| m.0).map(|m| m.1);
+    if let (Some(a), Some(b)) = (given.next(), given.next()) {
+        bail!("{a} and {b} do not go together");
+    }
+    if let Some(mode) = modes.iter().find(|m| m.0).map(|m| m.1)
+        && !o.revs.is_empty()
+    {
+        bail!("{mode} takes no revisions");
+    }
+    if o.revs.len() > 2 {
+        bail!("expected at most two revisions");
+    }
     Ok(o)
 }
 
@@ -673,6 +690,40 @@ fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_that_do_not_go_together() {
+        let parse = |s: &str| parse(s.split_whitespace().map(String::from).collect());
+        for ok in [
+            "",
+            "main",
+            "a b",
+            "a...b",
+            "--staged",
+            "--branch --fetch",
+            "--files x y",
+            "-- -x",
+        ] {
+            assert!(parse(ok).is_ok(), "{ok}");
+        }
+        for (bad, message) in [
+            ("a b c", "expected at most two revisions"),
+            (
+                "--staged --branch",
+                "--staged and --branch do not go together",
+            ),
+            (
+                "--files x y --staged",
+                "--staged and --files do not go together",
+            ),
+            ("--staged main", "--staged takes no revisions"),
+            ("--branch -- main", "--branch takes no revisions"),
+            ("--files x y main", "--files takes no revisions"),
+        ] {
+            let e = parse(bad).err().map(|e| e.to_string());
+            assert_eq!(e.as_deref(), Some(message), "{bad}");
+        }
+    }
 
     #[test]
     fn input_words() {

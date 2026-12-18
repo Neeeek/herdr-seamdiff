@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Where everything here lives, emptied once a run; it is `HOME` too, so
 /// paths show as `~/...`.
@@ -39,6 +40,11 @@ pub fn clean(program: impl AsRef<std::ffi::OsStr>, home: &Path) -> Command {
         .env("HOME", home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        // No herdr: the one on PATH, if any, is never run.
+        .env("HERDR_BIN_PATH", home.join("bin/no-herdr"))
+        // State of its own for each command: runs side by side do not share
+        // the remembered searches of the repository list.
+        .env("XDG_STATE_HOME", own_state(home))
         // The folders made here are inside this repository's target/: git
         // is not to find it above them.
         .env("GIT_CEILING_DIRECTORIES", home)
@@ -49,6 +55,13 @@ pub fn clean(program: impl AsRef<std::ffi::OsStr>, home: &Path) -> Command {
         .env("GIT_COMMITTER_EMAIL", "author@example.com")
         .env("GIT_COMMITTER_DATE", "2026-01-01T12:00:00Z");
     c
+}
+
+/// A fresh state folder under `home`, one per command.
+fn own_state(home: &Path) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    home.join("state")
+        .join(N.fetch_add(1, Ordering::Relaxed).to_string())
 }
 
 pub fn git(dir: &Path, args: &[&str]) {

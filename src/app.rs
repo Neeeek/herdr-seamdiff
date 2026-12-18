@@ -637,14 +637,35 @@ impl App {
     pub fn scroll(&mut self, side: Side, delta: isize) {
         let single = self.single();
         let side = single.unwrap_or(side);
-        self.set_master(side);
-        let before = self.top;
-        self.top = (self.top + delta).clamp(0, self.max_top(side));
-        if self.top == before && delta != 0 && single.is_none() {
-            // This side is at its end: let the other one carry on.
-            let other = side.other();
-            self.set_master(other);
-            self.top = (self.top + delta).clamp(0, self.max_top(other));
+        if single.is_some() {
+            self.set_master(side);
+            self.top = (self.top + delta).clamp(0, self.max_top(side));
+            return;
+        }
+        for _ in 0..delta.unsigned_abs() {
+            self.step(side, delta.signum());
+        }
+    }
+
+    /// One line up or down. The side scrolled leads, unless the other would
+    /// jump with it, where it has more lines than this one (lines deleted or
+    /// added on that side alone), or this one is at its end: then the other
+    /// leads, a line at a time, so that no line is skipped. Both start from
+    /// where they are on screen, so that changing the lead moves neither.
+    fn step(&mut self, side: Side, dir: isize) {
+        let other = side.other();
+        let (here, there) = (self.top_of(side), self.top_of(other));
+        let (master, top) = (self.master, self.top);
+        self.master = side;
+        self.top = (here + dir).clamp(0, self.max_top(side));
+        if self.top != here && (self.top_of(other) - there).abs() <= 1 {
+            return;
+        }
+        self.master = other;
+        self.top = (there + dir).clamp(0, self.max_top(other));
+        if self.top == there {
+            // Both at their end.
+            (self.master, self.top) = (master, top);
         }
     }
 
@@ -1120,5 +1141,66 @@ mod tests {
         // Ctrl+B scrolls a page up.
         let ctrl_b = press(true, KeyCode::Char('b'), KeyModifiers::CONTROL);
         assert_eq!(ctrl_b, (false, false));
+    }
+
+    /// Scrolling one side a line at a time shows every line of both: where
+    /// the other side has lines this one lacks, it does not jump past them.
+    #[test]
+    fn scrolling_shows_every_line() {
+        // Left: 200 lines, of which 56..152 are gone on the right; and a
+        // block of 30 lines on the right where the left has 3.
+        let left: Vec<String> = (0..200).map(|i| format!("l{i}")).collect();
+        let mut right: Vec<String> = left[..56].to_vec();
+        right.extend(left[152..170].iter().cloned());
+        right.extend((0..30).map(|i| format!("new{i}")));
+        right.extend(left[173..].iter().cloned());
+        for side in [Side::Left, Side::Right] {
+            let (jobs, _) = std::sync::mpsc::channel();
+            let (msgs, _) = std::sync::mpsc::channel();
+            let spec = Spec {
+                left: Source::File("a".into()),
+                right: Source::File("b".into()),
+                list_args: Vec::new(),
+                include_untracked: false,
+            };
+            let mut app = App::new(0, None, spec, Vec::new(), false, jobs, msgs);
+            let mut v = FileView {
+                left: Arc::new(left.clone()),
+                right: Arc::new(right.clone()),
+                left_note: None,
+                right_note: None,
+                blocks: Vec::new(),
+                line_block_l: Vec::new(),
+                line_block_r: Vec::new(),
+                map: LineMap::new(&[], 0, 0),
+                hl_l: None,
+                hl_r: None,
+                hl_pending: 0,
+                ignore_ws: false,
+            };
+            v.rebuild(false);
+            app.views.insert(0, v);
+            app.current = Some(0);
+            app.geom = Geometry::compute(Rect::new(0, 0, 160, 30), false, 4, None);
+            let tops = |a: &App| (a.top_of(Side::Left), a.top_of(Side::Right));
+            let mut seen = tops(&app);
+            for _ in 0..400 {
+                app.scroll(side, 1);
+                let now = tops(&app);
+                assert!(
+                    (now.0 - seen.0).abs() <= 1 && (now.1 - seen.1).abs() <= 1,
+                    "scrolling the {side:?} side jumped from {seen:?} to {now:?}"
+                );
+                seen = now;
+            }
+            assert_eq!(seen, (app.max_top(Side::Left), app.max_top(Side::Right)));
+            for _ in 0..400 {
+                app.scroll(side, -1);
+                let now = tops(&app);
+                assert!((now.0 - seen.0).abs() <= 1 && (now.1 - seen.1).abs() <= 1);
+                seen = now;
+            }
+            assert_eq!(seen, (0, 0));
+        }
     }
 }

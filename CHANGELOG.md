@@ -25,6 +25,13 @@ Notable changes to SeamDiff. The format follows
 - In Claude Code, the review could fail to start when an earlier one with
   the same process id had been killed outright: the folder of its socket
   was still there. It is now removed first.
+- With `fetch` on in config.env, a `--branch` review opened in herdr with a
+  `--` among its arguments took `--fetch` for a revision. It now goes
+  first, as it already did in Claude Code.
+- Arguments that do not go together are refused before anything opens:
+  more than two revisions, two of `--staged`, `--branch` and `--files`, or
+  revisions with one of them. `--staged --branch` used to review the staged
+  changes and drop `--branch` without a word.
 
 ## [0.6.0] - 2026-12-17
 

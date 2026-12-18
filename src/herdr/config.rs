@@ -72,6 +72,21 @@ pub(crate) fn state_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Adds `--fetch` to the arguments of a `--branch` review when config.env
+/// asks for it (`fetch`): first, so that it stays an option whatever
+/// follows a `--`.
+pub(super) fn add_fetch(args: &mut Vec<String>) {
+    let configured = config("fetch").is_some_and(|v| truthy(&v));
+    fetch_first(args, configured);
+}
+
+fn fetch_first(args: &mut Vec<String>, configured: bool) {
+    let has = |a: &str| args.iter().any(|x| x == a);
+    if configured && has("--branch") && !has("--fetch") {
+        args.insert(0, "--fetch".into());
+    }
+}
+
 pub(super) fn truthy(v: &str) -> bool {
     matches!(
         v.trim().to_ascii_lowercase().as_str(),
@@ -87,10 +102,29 @@ pub fn embed_args(args: Vec<String>) -> Vec<String> {
         .map(|a| a.split_whitespace().map(String::from).collect())
         .unwrap_or_default();
     all.extend(args);
-    let has = |a: &str| all.iter().any(|x| x == a);
-    if has("--branch") && !has("--fetch") && config("fetch").is_some_and(|v| truthy(&v)) {
-        // First, so that it stays an option whatever follows a `--`.
-        all.insert(0, "--fetch".into());
-    }
+    add_fetch(&mut all);
     all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_goes_first() {
+        let v = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut args = v("--branch -- main");
+        fetch_first(&mut args, true);
+        assert_eq!(args, v("--fetch --branch -- main"));
+        // Not asked for, already there, or no --branch: left as it is.
+        for (given, configured) in [
+            ("--branch", false),
+            ("--branch --fetch", true),
+            ("-w", true),
+        ] {
+            let mut args = v(given);
+            fetch_first(&mut args, configured);
+            assert_eq!(args, v(given));
+        }
+    }
 }

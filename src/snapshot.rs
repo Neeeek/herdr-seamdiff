@@ -1,5 +1,6 @@
 //! Renders a screen buffer to SVG, PNG or text: used by `--snapshot` for
-//! screenshots and for checking the layout without a terminal.
+//! screenshots and for checking the layout without a terminal, and by the
+//! snapshot tests (`tests/`), which compare the `.cells` form.
 
 use std::fmt::Write;
 
@@ -137,6 +138,37 @@ pub fn to_text(buf: &Buffer) -> String {
         }
         out.push_str(line.trim_end());
         out.push('\n');
+    }
+    out
+}
+
+/// Marks for the background map of [`to_cells`], in order of first use.
+const MARKS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+/// The screen as text, then a map of the background colors: one mark a cell,
+/// with a legend naming each mark's color. Text and colors stay readable in
+/// a diff, and the map does not depend on syntax highlighting, which takes
+/// its time on a background thread.
+pub fn to_cells(buf: &Buffer) -> String {
+    let a = buf.area;
+    let mut out = to_text(buf);
+    let mut colors: Vec<String> = Vec::new();
+    out.push_str("--- backgrounds\n");
+    for y in a.top()..a.bottom() {
+        for x in a.left()..a.right() {
+            let c = hex(buf[(x, y)].bg, EDITOR_BG);
+            let i = colors.iter().position(|k| *k == c).unwrap_or_else(|| {
+                colors.push(c);
+                colors.len() - 1
+            });
+            out.push(MARKS.get(i).map_or('?', |&m| char::from(m)));
+        }
+        out.push('\n');
+    }
+    out.push_str("--- legend\n");
+    for (i, c) in colors.iter().enumerate() {
+        let m = MARKS.get(i).map_or('?', |&m| char::from(m));
+        let _ = writeln!(out, "{m} {c}");
     }
     out
 }

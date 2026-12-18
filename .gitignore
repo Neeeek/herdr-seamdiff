@@ -3,3 +3,5 @@
 /.claude-plugin/types/
 /*.svg
 /*.png
+*.snap.new
+*.pending-snap

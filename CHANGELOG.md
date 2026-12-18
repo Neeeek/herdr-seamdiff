@@ -6,6 +6,11 @@ Notable changes to SeamDiff. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `--snapshot <file>.cells` writes the frame as text followed by a map of
+  the background colors. Snapshot tests of the whole screen use it.
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

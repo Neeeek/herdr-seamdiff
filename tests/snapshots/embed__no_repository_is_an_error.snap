@@ -1,0 +1,5 @@
+---
+source: tests/embed.rs
+expression: err
+---
+seamdiff: ~/empty is not in a git repository, and none was found in the panes of this workspace or below it. Name one with -C <dir> or --agent <name>, or list yours in config.env (repos=).

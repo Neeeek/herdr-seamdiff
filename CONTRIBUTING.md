@@ -29,6 +29,14 @@ cargo test --locked
 compares them with the ones kept in `tests/snapshots/`. A change that is not
 meant to alter the screen leaves them as they are.
 
+`tests/embed.rs` plays Claude Code's part for `seamdiff embed`: it reads the
+frames from stdout, sends keys, pointer events and sizes to the socket, and
+compares the frames the same way. It also checks that closing hides the
+review, and that `end` or a signal leaves no socket behind.
+
+The tests share their repositories and a clean environment (no git
+configuration, no herdr, fixed commit dates) in `tests/common/`.
+
 After a change meant to alter the screen, look at the new frames with
 `cargo insta review` (from `cargo install cargo-insta`), or write them all
 with `INSTA_UPDATE=always cargo test`, and check the diff before committing.

@@ -10,6 +10,15 @@ Notable changes to SeamDiff. The format follows
 
 - `--snapshot <file>.cells` writes the frame as text followed by a map of
   the background colors. Snapshot tests of the whole screen use it.
+- `--keys` takes pointer events too: `click:X,Y`, `press:X,Y`, `drag:X,Y`,
+  `release:X,Y` and `wheel-down:X,Y` (`-up`, `-left`, `-right`, with
+  `shift-` before them). A snapshot draws the screen before each of them, as
+  the terminal does, so clicks land where the frame put things.
+
+### Changed
+
+- `--files` names the two files with `~` for the home folder, like the rest
+  of SeamDiff.
 
 ## [0.6.0] - 2026-12-17
 

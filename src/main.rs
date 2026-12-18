@@ -31,6 +31,7 @@ use ratatui::DefaultTerminal;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
@@ -62,6 +63,9 @@ Options:
                       a map of the backgrounds, for tests) and exit
   --size <W>x<H>      snapshot size in cells (default 200x50)
   --keys \"<k> ...\"    keys to press before the snapshot (n, N, ], [, j, k, tab, w, ...)
+                      and pointer events at column,row: click:X,Y, press:X,Y,
+                      drag:X,Y, release:X,Y, wheel-down:X,Y, wheel-up:X,Y,
+                      wheel-left:X,Y, wheel-right:X,Y (shift- before wheel)
   -h, --help          this text
   -V, --version       version
 ";
@@ -198,13 +202,20 @@ fn run(args: Vec<String>) -> Result<()> {
     {
         let mut picker = Picker::new(pick);
         if let Some(path) = &o.snapshot {
+            let area = Rect::new(0, 0, o.size.0, o.size.1);
             for k in &o.keys {
-                let ev = key_event(k).with_context(|| format!("unknown key {k}"))?;
-                if !matches!(picker.handle(Event::Key(ev)), Action::None) {
+                // Drawn before each input, as on screen: clicks find what
+                // the frame placed.
+                picker.draw(&mut Buffer::empty(area));
+                let done = input_events(k)
+                    .with_context(|| format!("unknown key {k}"))?
+                    .into_iter()
+                    .any(|ev| !matches!(picker.handle(ev), Action::None));
+                if done {
                     break;
                 }
             }
-            let mut buf = Buffer::empty(Rect::new(0, 0, o.size.0, o.size.1));
+            let mut buf = Buffer::empty(area);
             picker.draw(&mut buf);
             return write_snapshot(&buf, path);
         }
@@ -543,6 +554,40 @@ fn wait_fetch(app: &mut App, rx: &Receiver<Msg>) {
 // Snapshots
 // ---------------------------------------------------------------------------
 
+/// What one word of `--keys` stands for: a key, or pointer events at a cell
+/// (`click:X,Y` is a press and a release there).
+fn input_events(word: &str) -> Option<Vec<Event>> {
+    let Some((kind, at)) = word.split_once(':') else {
+        return key_event(word).map(|k| vec![Event::Key(k)]);
+    };
+    let (x, y) = at.split_once(',')?;
+    let (column, row) = (x.parse().ok()?, y.parse().ok()?);
+    let (kind, modifiers) = match kind.strip_prefix("shift-") {
+        Some(k) => (k, KeyModifiers::SHIFT),
+        None => (kind, KeyModifiers::NONE),
+    };
+    let at = |kind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        })
+    };
+    let left = MouseButton::Left;
+    Some(match kind {
+        "click" => vec![at(MouseEventKind::Down(left)), at(MouseEventKind::Up(left))],
+        "press" => vec![at(MouseEventKind::Down(left))],
+        "drag" => vec![at(MouseEventKind::Drag(left))],
+        "release" => vec![at(MouseEventKind::Up(left))],
+        "wheel-down" => vec![at(MouseEventKind::ScrollDown)],
+        "wheel-up" => vec![at(MouseEventKind::ScrollUp)],
+        "wheel-left" => vec![at(MouseEventKind::ScrollLeft)],
+        "wheel-right" => vec![at(MouseEventKind::ScrollRight)],
+        _ => return None,
+    })
+}
+
 fn key_event(name: &str) -> Option<KeyEvent> {
     let (code, mods) = match name {
         "tab" => (KeyCode::Tab, KeyModifiers::NONE),
@@ -601,8 +646,12 @@ fn snapshot(
     wait_fetch(app, rx);
     wait_highlight(app, rx);
     for k in keys {
-        let ev = key_event(k).with_context(|| format!("unknown key {k}"))?;
-        app.handle(Event::Key(ev));
+        // Drawn before each input, as on screen: clicks find the buttons
+        // where the frame placed them.
+        render::draw(app, &mut Buffer::empty(area));
+        for ev in input_events(k).with_context(|| format!("unknown key {k}"))? {
+            app.handle(ev);
+        }
         wait_highlight(app, rx);
     }
     let mut buf = Buffer::empty(area);
@@ -623,6 +672,33 @@ fn write_snapshot(buf: &Buffer, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn input_words() {
+        let mouse = |w: &str| match input_events(w).unwrap().as_slice() {
+            [Event::Mouse(m)] => (m.kind, m.column, m.row, m.modifiers),
+            other => panic!("{w}: {other:?}"),
+        };
+        assert_eq!(
+            mouse("wheel-down:3,4"),
+            (MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE)
+        );
+        assert_eq!(
+            mouse("shift-wheel-up:0,9"),
+            (MouseEventKind::ScrollUp, 0, 9, KeyModifiers::SHIFT)
+        );
+        assert_eq!(mouse("drag:7,1").0, MouseEventKind::Drag(MouseButton::Left));
+        assert_eq!(input_events("click:1,2").unwrap().len(), 2);
+        assert!(matches!(
+            input_events("n").unwrap().as_slice(),
+            [Event::Key(k)] if k.code == KeyCode::Char('n')
+        ));
+        for bad in ["click:1", "click:a,2", "tap:1,2", "nope"] {
+            assert!(input_events(bad).is_none(), "{bad}");
+        }
+    }
+
     #[test]
     fn plain_underlines_drop_their_color() {
         use ratatui::buffer::Buffer;

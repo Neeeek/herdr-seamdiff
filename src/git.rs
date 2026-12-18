@@ -81,7 +81,7 @@ impl Source {
             Source::Rev { label, .. } => label.clone(),
             Source::Index => "Staged".into(),
             Source::Worktree => "Working tree".into(),
-            Source::File(p) => p.display().to_string(),
+            Source::File(p) => crate::herdr::tilde(p),
         }
     }
 }
